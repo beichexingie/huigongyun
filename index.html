@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>慧工云智能报价</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f7fb;color:#17233c;font:14px system-ui,"Microsoft YaHei",sans-serif}
+.top{background:linear-gradient(110deg,#0b3470,#087f9c);padding:22px 7vw;color:white}
+.top h1{margin:0;font-size:25px}.top p{margin:8px 0 0;opacity:.82}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:18px 7vw;background:#fff;box-shadow:0 2px 10px #1c397012}
+.bar select,.bar button{padding:9px 12px;border:1px solid #bfd0e4;border-radius:7px;background:#fff}
+.bar button{background:#047e9d;color:#fff;border:0;font-weight:700;cursor:pointer}
+.bar button.secondary{background:#586a80}.bar a{color:#075ea0;text-decoration:none;font-weight:700}
+.wrap{padding:18px 7vw 50px}.cards{display:grid;grid-template-columns:repeat(7,1fr);gap:12px}
+.card,.panel{background:#fff;border-radius:10px;padding:16px;box-shadow:0 2px 9px #1838580e}
+.num{font-size:24px;font-weight:800;color:#087f9c}.panel{margin-top:16px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button{padding:8px 11px;border:0;background:#e8f0f8;border-radius:6px;cursor:pointer}
+.tabs button.on{background:#0b5c91;color:#fff}.table-wrap{overflow:auto;margin-top:12px;max-height:600px}
+table{border-collapse:collapse;width:100%;white-space:nowrap}th{background:#eef6fb;color:#234;position:sticky;top:0}
+td,th{border-bottom:1px solid #e5edf5;padding:8px;text-align:left;vertical-align:top}
+.high{color:#b42318;font-weight:700}.medium{color:#b15e00;font-weight:700}.low{color:#31708f}.muted{color:#6d7b8e}.ok{color:#087f5b}
+input{width:135px;padding:4px;border:1px solid #cbd8e5;border-radius:4px}.wide{min-width:220px}
+.save,.drawing-action{color:#087f9c;cursor:pointer;font-weight:700}.drawing-action{border:0;background:#e8f4f8;border-radius:5px;padding:6px 8px}
+.hint{padding:10px 12px;background:#fff8e5;border:1px solid #f1d58b;border-radius:8px;margin-bottom:10px;color:#725000}
+.preview{max-width:180px;max-height:100px;object-fit:contain;border:1px solid #d8e4ef;border-radius:5px;margin:2px}
+@media(max-width:1100px){.cards{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}.wrap,.bar,.top{padding-left:4vw;padding-right:4vw}}
+</style>
+<body>
+<section class="top"><h1>慧工云 · 图纸驱动智能报价</h1><p>多源资料解析 · PDF 图纸 OCR · 可解释 BOM · 变更分析 · 人机协同闭环</p></section>
+<section class="bar">
+  <select id="project"></select>
+  <input id="newProject" placeholder="新项目名称">
+  <input id="uploadFiles" type="file" multiple accept=".xlsx,.docx,.pdf,.dwg,.png,.jpg,.jpeg,.bmp,.tif,.tiff">
+  <button onclick="uploadProject()">上传并解析</button>
+  <button onclick="reload(false)">查看结果</button>
+  <button class="secondary" onclick="reload(true)">重新解析</button>
+  <a id="json">导出 JSON</a>
+  <a id="xlsx">导出 Excel</a>
+  <span id="status" class="muted"></span>
+</section>
+<main class="wrap">
+  <div class="cards" id="cards"></div>
+  <section class="panel">
+    <div id="notice" class="hint" style="display:none"></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="table-wrap" id="view"><span class="muted">请选择项目并查看结果</span></div>
+  </section>
+</main>
+<script>
+let R=null,active='cabinets';
+const $=s=>document.querySelector(s);
+const esc=x=>String(x??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const mediaPath=x=>encodeURI('/'+String(x??'').replaceAll('\\','/'));
+const fmt=x=>x==null?'':(typeof x==='number'?x.toLocaleString('zh-CN',{maximumFractionDigits:2}):esc(x));
+const tabLabels={
+  cabinets:'柜体清单',bom:'逐柜 BOM',summary:'汇总 BOM',cabinet_quotes:'柜体报价',
+  drawings:'图纸识别',drawing_consistency:'图纸一致性',quote_advice:'报价建议',issues:'校验报告',changes:'变更分析',
+  evaluation:'参考评估',files:'资料索引',constraints:'项目约束',notes:'处理说明',
+  metrics:'运行指标',audit_log:'审计日志',experience:'经验规则'
+};
+async function init(selected){
+  const ps=await fetch('/api/projects').then(x=>x.json());
+  $('#project').innerHTML=ps.map(x=>`<option ${x===selected?'selected':''}>${esc(x)}</option>`).join('');
+  if(ps.length) reload(false);
+}
+async function reload(force){
+  const p=$('#project').value;
+  $('#status').textContent=force?'正在重新解析资料…':'正在读取结果…';
+  R=await fetch((force?'/api/analyse':'/api/report')+'?project='+encodeURIComponent(p)).then(x=>x.json());
+  if(R.error){$('#status').textContent=R.error;return}
+  $('#status').textContent=(force?'解析完成 ':'读取完成 ')+(R.updated_at||R.generated_at);
+  $('#json').href='/api/export/json?project='+encodeURIComponent(p);
+  $('#xlsx').href='/api/export/xlsx?project='+encodeURIComponent(p);
+  render();
+}
+function renderCards(){
+  const m=R.metrics||{}, issues=R.issues||[];
+  const high=issues.filter(x=>x.level==='高').length;
+  const coverage=Math.round((m.price_coverage||0)*100)+'%';
+  const recall=Math.round(((R.evaluation||{}).cabinet?.recall||0)*100)+'%';
+  const recognized=(R.drawings||[]).filter(x=>x.status==='recognized').length;
+  const cards=[[R.files?.length||0,'资料文件'],[R.cabinets?.length||0,'识别柜体'],[R.bom?.length||0,'逐柜 BOM'],
+    [high,'高风险问题'],[fmt(R.total_amount||0),'模拟总价'],[recall,'柜体召回率'],[recognized,'已识别图纸']];
+  $('#cards').innerHTML=cards.map(x=>`<div class="card"><div class="num">${x[0]}</div><div class="muted">${x[1]}</div></div>`).join('');
+}
+function render(){
+  renderCards();
+  const note=[];
+  if(R.drawings?.length) note.push('PDF 图纸已渲染并执行本地 Tesseract.js OCR；DWG 已建立索引，缺少转换器时会标记为待转换。');
+  if(R.evaluation?.note) note.push(R.evaluation.note);
+  if(R.audit_log?.length) note.push(`已有 ${R.audit_log.length} 条人工修正/确认记录，人工结果优先于自动推断。`);
+  $('#notice').style.display=note.length?'block':'none';
+  $('#notice').innerHTML=note.join('<br>');
+  const tabs=Object.entries(tabLabels);
+  $('#tabs').innerHTML=tabs.map(x=>`<button class="${active===x[0]?'on':''}" onclick="active='${x[0]}';render()">${x[1]}</button>`).join('');
+  if(active==='evaluation') return evaluationTable();
+  if(active==='experience') return experienceTable();
+  const data=R[active];
+  if(active==='constraints'||active==='metrics') return keyValue(active==='metrics'?{...data,analysis_ms:R.analysis_ms,analysis_mode:R.analysis_mode}:data);
+  if(!data?.length) return $('#view').innerHTML='<span class="muted">暂无数据</span>';
+  table(data);
+}
+function evaluationTable(){
+  const rows=Object.entries(R.evaluation||{}).filter(([_,v])=>typeof v==='object'&&!Array.isArray(v))
+    .map(([k,v])=>({对象:k,参考数:v.reference_count,生成数:v.generated_count,匹配数:v.matched_count,准确率:v.precision,召回率:v.recall,
+      缺失样例:(v.missing_samples||[]).join('；'),多余样例:(v.extra_samples||[]).join('；')}));
+  if(!rows.length) return $('#view').innerHTML='<span class="muted">无评估数据</span>';
+  table(rows);
+}
+function experienceTable(){
+  const rows=Object.values(R.experience||{}).map(x=>({柜型:x.cabinet_type,物料名称:x.material_name,规格型号:x.specification,
+    单位:x.unit,品牌:x.brand,样本数:x.sample_count,更新时间:x.updated_at,来源项目:x.source_project}));
+  if(!rows.length) return $('#view').innerHTML='<span class="muted">暂无人工沉淀规则。修改一条 BOM 后，这里会出现可复用经验。</span>';
+  table(rows);
+}
+function keyValue(data){
+  $('#view').innerHTML='<table>'+Object.entries(data||{}).map(x=>`<tr><th>${esc(x[0])}</th><td>${fmt(x[1])}</td></tr>`).join('')+'</table>';
+}
+function valueCell(r,k){
+  let cls=k==='level'?' '+String(r[k]).replace('高','high').replace('中','medium').replace('低','low'):'';
+  const editable=(active==='bom'&&['quantity','brand','specification','unit','material_name','cabinet_no'].includes(k))||
+    (active==='cabinets'&&['cabinet_type','dimension','quantity','brand','rated_current'].includes(k));
+  if(editable){
+    const id=active==='bom'?r.id:r.cabinet_no;
+    return `<td class="${cls}"><input class="${['specification','dimension','material_name'].includes(k)?'wide':''}" data-id="${esc(id)}" data-k="${esc(k)}" value="${esc(r[k])}"></td>`;
+  }
+  if(k==='preview_images'&&Array.isArray(r[k])) return `<td>${r[k].map((x,i)=>`<a href="${mediaPath(x)}" target="_blank" title="打开原图"><img class="preview" loading="lazy" src="${mediaPath(x)}" alt="第${i+1}页预览"></a>`).join('')}</td>`;
+  if(k==='objects'&&Array.isArray(r[k])) return `<td>${r[k].map(x=>`${esc(x.cabinet_no||'')}（${esc(x.cabinet_type||'')}，${esc(x.confidence??'')}）`).join('；')}</td>`;
+  if(k==='tokens'&&Array.isArray(r[k])) return `<td>${r[k].slice(0,30).map(esc).join('；')}</td>`;
+  if(k==='parameters'&&typeof r[k]==='object') return `<td>${esc(JSON.stringify(r[k]))}</td>`;
+  if(k==='region'&&typeof r[k]==='object') return `<td>${esc(JSON.stringify(r[k]))}</td>`;
+  return `<td class="${cls}">${fmt(typeof r[k]==='object'?JSON.stringify(r[k]):r[k])}</td>`;
+}
+function table(data){
+  const hide=['id','manual','code','sha256'];
+  const cols=Object.keys(data[0]).filter(x=>!hide.includes(x));
+  const canSave=active==='bom'||active==='cabinets';
+  const drawingAction=active==='drawings';
+  const head='<tr>'+cols.map(x=>`<th>${esc(x)}</th>`).join('')+(canSave||drawingAction?'<th>操作</th>':'')+'</tr>';
+  const body=data.map(r=>{
+    let action='';
+    if(canSave) action=`<td><span class="save" onclick="saveRow('${esc(active==='bom'?r.id:r.cabinet_no)}')">保存</span></td>`;
+    if(drawingAction) action=`<td><button class="drawing-action" onclick="confirmDrawing('${esc(r.file||'')}')">人工确认/补录</button></td>`;
+    return '<tr>'+cols.map(k=>valueCell(r,k)).join('')+action+'</tr>';
+  }).join('');
+  $('#view').innerHTML='<table>'+head+body+'</table>';
+}
+async function saveRow(id){
+  const body={project:$('#project').value};
+  body[active==='bom'?'id':'cabinet_no']=id;
+  document.querySelectorAll(`[data-id="${CSS.escape(id)}"]`).forEach(e=>body[e.dataset.k]=e.value);
+  const url=active==='bom'?'/api/bom':'/api/cabinet';
+  const x=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(x=>x.json());
+  if(x.error) return alert(x.error);
+  await reload(false);
+}
+async function uploadProject(){
+  const files=$('#uploadFiles').files;
+  if(!files.length) return alert('请选择要上传的资料文件');
+  const fd=new FormData();
+  fd.append('project', $('#newProject').value);
+  [...files].forEach(f=>fd.append('files', f));
+  $('#status').textContent='正在上传并解析新项目…';
+  const x=await fetch('/api/upload',{method:'POST',body:fd}).then(x=>x.json());
+  if(x.error){$('#status').textContent=x.error; return alert(x.error)}
+  active='cabinets';
+  await init(x.project);
+  $('#status').textContent=`上传解析完成：${x.project}，保存 ${x.saved.length} 个文件`;
+}
+async function confirmDrawing(file){
+  const cabinet_no=prompt(`图纸 ${file}\n请输入柜号（例如 UPS1输出配电屏）`);
+  if(!cabinet_no) return;
+  const cabinet_type=prompt('请输入柜型（例如 UPS 输出配电屏、列头柜、变频柜）','待识别柜型')||'待识别柜型';
+  const rated_current=prompt('请输入额定电流/关键参数（可留空）','')||'';
+  const x=await fetch('/api/drawing-object',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({project:$('#project').value,drawing_file:file,cabinet_no,cabinet_type,rated_current})}).then(x=>x.json());
+  if(x.error) return alert(x.error);
+  active='drawings';
+  await reload(false);
+}
+init();
+</script>
+</body>
+</html>
