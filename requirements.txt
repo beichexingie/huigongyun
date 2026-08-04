@@ -1,0 +1,2 @@
+# The prototype uses only Python's standard library at runtime.
+# Optional packages (openpyxl/python-docx) improve Office parsing when installed.
