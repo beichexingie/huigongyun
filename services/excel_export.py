@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill, Side, Border
+from openpyxl.utils import get_column_letter
+
+from core.models import BomItem
+from pipeline.cabinet_pipeline import CabinetResult
+
+
+BOM_HEADERS = ["柜体名称", "柜号", "物料名称", "规格型号", "单位", "数量", "来源类型", "证据", "置信度", "待人工确认"]
+TITLE_FILL = PatternFill("solid", fgColor="1F4E78")
+HEADER_FILL = PatternFill("solid", fgColor="D9EAF7")
+THIN_BORDER = Border(bottom=Side(style="thin", color="B7C9D6"))
+
+
+def _safe_sheet_name(value: str, existing: set[str]) -> str:
+    base = "".join("_" if char in r'[]:*?/\\' else char for char in value).strip() or "未命名柜体"
+    base = base[:31]
+    candidate = base
+    suffix = 2
+    while candidate in existing:
+        tail = f"_{suffix}"
+        candidate = f"{base[:31 - len(tail)]}{tail}"
+        suffix += 1
+    existing.add(candidate)
+    return candidate
+
+
+def _append_bom_rows(sheet, cabinet_name: str, cabinet_no: str, items: list[BomItem]) -> None:
+    for item in items:
+        sheet.append([
+            cabinet_name,
+            item.cabinet_no or cabinet_no,
+            item.material_name,
+            item.specification,
+            item.unit,
+            item.quantity,
+            item.source_type,
+            item.evidence,
+            item.confidence,
+            "是" if item.needs_confirmation else "否",
+        ])
+
+
+def _style_bom_sheet(sheet, title: str) -> None:
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(BOM_HEADERS))
+    sheet["A1"] = title
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    sheet.append([])
+    sheet.append(BOM_HEADERS)
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+        confidence = row[8]
+        if isinstance(confidence.value, (int, float)):
+            confidence.number_format = "0%"
+    widths = [22, 18, 22, 38, 10, 10, 18, 68, 12, 14]
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:{get_column_letter(len(BOM_HEADERS))}{max(sheet.max_row, 3)}"
+
+
+def _add_summary_sheet(workbook: Workbook, items: list[BomItem]) -> None:
+    sheet = workbook.create_sheet("材料汇总")
+    headers = ["物料名称", "规格型号", "单位", "来源类型", "数量合计", "数量待确认", "待人工确认"]
+    sheet.merge_cells("A1:G1")
+    sheet["A1"] = "项目材料汇总（按名称、规格、单位、来源类型）"
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet.append([])
+    sheet.append(headers)
+    grouped: dict[tuple[str, str | None, str, str], dict[str, object]] = {}
+    for item in items:
+        key = (item.material_name, item.specification, item.unit, item.source_type)
+        value = grouped.setdefault(key, {"quantity": 0, "unknown": False, "confirmation": False})
+        if isinstance(item.quantity, (int, float)):
+            value["quantity"] = float(value["quantity"]) + item.quantity
+        else:
+            value["unknown"] = True
+        value["confirmation"] = bool(value["confirmation"]) or item.needs_confirmation
+    for key, value in sorted(grouped.items(), key=lambda entry: tuple(str(part or "") for part in entry[0])):
+        sheet.append([
+            key[0], key[1], key[2], key[3],
+            "" if value["unknown"] else value["quantity"],
+            "是" if value["unknown"] else "否",
+            "是" if value["confirmation"] else "否",
+        ])
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    for index, width in enumerate([24, 40, 10, 18, 12, 14, 14], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:G{max(sheet.max_row, 3)}"
+
+
+def export_project_bom(project: str, results: list[CabinetResult], output_path: Path) -> Path:
+    workbook = Workbook()
+    overview = workbook.active
+    overview.title = "项目汇总"
+    _style_bom_sheet(overview, f"项目 BOM - {project}")
+    all_items: list[BomItem] = []
+    existing_sheets = {overview.title}
+    for result in results:
+        name = result.cabinet_name or result.cabinet_no
+        items = result.bom or []
+        all_items.extend(items)
+        _append_bom_rows(overview, name, result.cabinet_no, items)
+        sheet = workbook.create_sheet(_safe_sheet_name(name, existing_sheets))
+        _style_bom_sheet(sheet, f"柜体 BOM - {name}（{result.cabinet_no}）")
+        _append_bom_rows(sheet, name, result.cabinet_no, items)
+    _add_summary_sheet(workbook, all_items)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(output_path)
+    return output_path

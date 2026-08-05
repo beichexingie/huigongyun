@@ -1,2 +1,6 @@
-# The prototype uses only Python's standard library at runtime.
-# Optional packages (openpyxl/python-docx) improve Office parsing when installed.
+# Core runtime uses Python standard library.
+# PyMuPDF is optional but enables PDF rendering without Poppler.
+PyMuPDF>=1.24
+openai>=1.0
+httpx>=0.27
+Pillow>=10.0
