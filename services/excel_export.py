@@ -11,7 +11,11 @@ from core.models import BomItem
 from pipeline.cabinet_pipeline import CabinetResult
 
 
-BOM_HEADERS = ["柜体名称", "柜号", "物料名称", "规格型号", "单位", "数量", "来源类型", "证据", "置信度", "待人工确认"]
+BOM_HEADERS = [
+    "柜体名称", "柜号", "物料名称", "规格型号", "单位", "数量", "品牌", "来源类型",
+    "选型来源", "产品目录ID", "证据", "置信度", "单价(元)", "金额(元)", "价格类型",
+    "价格来源", "报价日期", "待人工确认",
+]
 TITLE_FILL = PatternFill("solid", fgColor="1F4E78")
 HEADER_FILL = PatternFill("solid", fgColor="D9EAF7")
 THIN_BORDER = Border(bottom=Side(style="thin", color="B7C9D6"))
@@ -39,9 +43,17 @@ def _append_bom_rows(sheet, cabinet_name: str, cabinet_no: str, items: list[BomI
             item.specification,
             item.unit,
             item.quantity,
+            item.brand,
             item.source_type,
+            item.selection_source,
+            item.product_id,
             item.evidence,
             item.confidence,
+            item.unit_price,
+            item.amount,
+            item.price_type,
+            item.price_source,
+            item.price_observed_at,
             "是" if item.needs_confirmation else "否",
         ])
 
@@ -62,10 +74,12 @@ def _style_bom_sheet(sheet, title: str) -> None:
     for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
-        confidence = row[8]
+        confidence = row[11]
         if isinstance(confidence.value, (int, float)):
             confidence.number_format = "0%"
-    widths = [22, 18, 22, 38, 10, 10, 18, 68, 12, 14]
+        for index in (13, 14):
+            row[index - 1].number_format = '#,##0.00'
+    widths = [22, 18, 22, 38, 10, 10, 16, 16, 14, 20, 68, 12, 14, 16, 18, 28, 14, 14]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A4"
@@ -111,7 +125,52 @@ def _add_summary_sheet(workbook: Workbook, items: list[BomItem]) -> None:
     sheet.auto_filter.ref = f"A3:G{max(sheet.max_row, 3)}"
 
 
-def export_project_bom(project: str, results: list[CabinetResult], output_path: Path) -> Path:
+def _add_quote_sheet(workbook: Workbook, quote: dict | None) -> None:
+    if not quote:
+        return
+    sheet = workbook.create_sheet("报价汇总")
+    headers = ["柜号", "物料名称", "规格型号", "品牌", "单位", "数量", "单价(元)", "金额(元)", "价格类型", "价格来源", "待人工确认"]
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    sheet["A1"] = "项目预算报价（表价/人工覆盖/模型估算均单独标记）"
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet.append([])
+    sheet.append(headers)
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+    for line in quote.get("lines", []):
+        sheet.append([
+            line.get("cabinet_no"), line.get("material_name"), line.get("specification"), line.get("brand"),
+            line.get("unit"), line.get("quantity"), line.get("unit_price"), line.get("amount"),
+            line.get("price_type"), line.get("price_source"), "是" if line.get("needs_confirmation") else "否",
+        ])
+    total_row = sheet.max_row + 2
+    sheet.cell(total_row, 1, "可计价小计（含估算价）")
+    sheet.cell(total_row, 8, quote.get("subtotal_known_or_estimated"))
+    sheet.cell(total_row + 1, 1, "可作为正式合价")
+    sheet.cell(total_row + 1, 8, quote.get("total"))
+    sheet.cell(total_row + 2, 1, "待确认行数")
+    sheet.cell(total_row + 2, 8, quote.get("pending_line_count"))
+    sheet.cell(total_row + 3, 1, "估算价格行数")
+    sheet.cell(total_row + 3, 8, quote.get("estimated_line_count"))
+    sheet.cell(total_row + 5, 1, quote.get("notice"))
+    sheet.merge_cells(start_row=total_row + 5, start_column=1, end_row=total_row + 5, end_column=len(headers))
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for index in (7, 8):
+            row[index - 1].number_format = '#,##0.00'
+    for index, width in enumerate([18, 24, 38, 16, 10, 10, 14, 16, 18, 30, 14], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:{get_column_letter(len(headers))}{max(3, total_row - 2)}"
+
+
+def export_project_bom(project: str, results: list[CabinetResult], output_path: Path, quote: dict | None = None) -> Path:
     workbook = Workbook()
     overview = workbook.active
     overview.title = "项目汇总"
@@ -127,6 +186,7 @@ def export_project_bom(project: str, results: list[CabinetResult], output_path: 
         _style_bom_sheet(sheet, f"柜体 BOM - {name}（{result.cabinet_no}）")
         _append_bom_rows(sheet, name, result.cabinet_no, items)
     _add_summary_sheet(workbook, all_items)
+    _add_quote_sheet(workbook, quote)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output_path)
     return output_path

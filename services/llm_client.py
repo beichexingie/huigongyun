@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -84,7 +85,9 @@ class CompatibleChatClient:
                 base_url=base_url,
                 api_key=self.api_key,
                 timeout=self.timeout,
-                max_retries=0,
+                # The provider may reject a burst even with one worker; let
+                # the SDK apply its bounded retry policy for 429/5xx.
+                max_retries=2,
                 http_client=http_client,
             )
             request_args: dict[str, Any] = {"model": self.model, "messages": messages, "stream": stream}
@@ -129,24 +132,39 @@ class CompatibleChatClient:
             },
             method="POST",
         )
-        try:
-            opener = urllib.request.build_opener() if self.use_system_proxy else urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(request, timeout=self.timeout) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            response_text = exc.read().decode("utf-8", errors="replace")[:2000]
-            retry_after = exc.headers.get("Retry-After")
-            request_id = exc.headers.get("X-Request-Id") or exc.headers.get("X-Tt-Logid")
-            details = [f"HTTP {exc.code}"]
-            if retry_after:
-                details.append(f"Retry-After={retry_after}")
-            if request_id:
-                details.append(f"request_id={request_id}")
-            if response_text:
-                details.append(f"response={response_text}")
-            raise LlmError("模型请求失败: " + "; ".join(details)) from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise LlmError(f"模型请求失败: {exc}") from exc
+        opener = urllib.request.build_opener() if self.use_system_proxy else urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        body: dict[str, Any] | None = None
+        for attempt in range(3):
+            try:
+                with opener.open(request, timeout=self.timeout) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                response_text = exc.read().decode("utf-8", errors="replace")[:2000]
+                retry_after = exc.headers.get("Retry-After")
+                request_id = exc.headers.get("X-Request-Id") or exc.headers.get("X-Tt-Logid")
+                if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
+                    try:
+                        delay = min(max(float(retry_after or 0), 0.0), 30.0)
+                    except ValueError:
+                        delay = 0.0
+                    time.sleep(delay or 2 ** attempt)
+                    continue
+                details = [f"HTTP {exc.code}"]
+                if retry_after:
+                    details.append(f"Retry-After={retry_after}")
+                if request_id:
+                    details.append(f"request_id={request_id}")
+                if response_text:
+                    details.append(f"response={response_text}")
+                raise LlmError("模型请求失败: " + "; ".join(details)) from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                if attempt < 2 and isinstance(exc, (urllib.error.URLError, TimeoutError)):
+                    time.sleep(2 ** attempt)
+                    continue
+                raise LlmError(f"模型请求失败: {exc}") from exc
+        if body is None:
+            raise LlmError("模型请求失败: 重试后仍没有得到响应")
         try:
             return body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:

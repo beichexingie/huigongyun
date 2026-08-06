@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "runtime_eligible": false,
+  "purpose": "用于覆盖率、型号命中率、辅助材料召回率和价格误差评估，不作为新项目的默认答案。",
+  "projects": [
+    {
+      "project": "项目A_IDC机房配电",
+      "input_types": ["PDF系统图"],
+      "observed_patterns": ["列头柜/空调配电柜/改造项", "NSX250", "iC65H", "SPD后备保护", "仪表、CT、霍尔CT、监控主机、支路监测、触摸屏", "包装费、运输费"],
+      "known_limitations": ["图纸主干未直接给出全部控制元件和端子细节", "参考报价中的品牌策略不能推广到其他项目"]
+    },
+    {
+      "project": "项目B_学校配电工程",
+      "input_types": ["PDF/DWG", "主元件清单", "报价说明"],
+      "observed_patterns": ["BlokSeT Form 3b IP31", "MT/NSX", "PM4633/PM4101", "EasyCan/PQU", "ATMT/WTS", "PAS700/POI", "母线和裸铜排"],
+      "known_limitations": ["部分数量采用柜体分摊值", "报价模板中的成本和折扣不可从公开资料可靠还原"]
+    },
+    {
+      "project": "项目C_厂房配电资料更新",
+      "input_types": ["PDF/DWG", "主元件清单", "配置说明"],
+      "observed_patterns": ["BlokSeT Form 3b IP3X", "MT/Mic6.0D/Mic5.0E", "NSX/ATV630/ATS480", "WTS D控制器", "iPRF/iPRD/iPRU + iSCB1/iSCB2", "ATH48G-11", "长交期字段"],
+      "known_limitations": ["188+16台等项目级数量需和柜号展开逻辑结合", "变频器/软起动器精确型号需要电机功率和电气参数"]
+    },
+    {
+      "project": "项目D_中英文设备清单",
+      "input_types": ["PDF/DWG", "中英文设备清单"],
+      "observed_patterns": ["MCC回路", "直启/配电/VFD", "ATV930", "接触器LC1D", "NSX附件OF/MX/手柄", "包装费"],
+      "known_limitations": ["设备清单可能只有功率、电压、控制方式，不能唯一确定厂家型号"]
+    }
+  ]
+}

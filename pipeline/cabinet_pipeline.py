@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from core.knowledge_base import KnowledgeBase
 from core.models import BomItem
 from pipeline.cabinet_segmentation import CabinetCrop
 from pipeline.fact_extractor import VISION_PROMPT
@@ -17,7 +18,7 @@ DEFAULT_UNIT = "item"
 BOM_INFERENCE_PROMPT = """
 你是一名低压成套配电柜 BOM 工程师。
 
-下面提供的是“一个柜体/配电屏区域”的多模态原生识别结果。请仅依据其中明确记录的文字、电路结构、元器件数量和技术要求，为该柜体生成完整的 BOM。
+下面提供的是项目输入附件、一个柜体/配电屏区域的多模态原生识别结果，以及本地知识库的候选规则。请生成完整且可审计的 BOM。
 
 本任务不涉及价格、品牌选型或报价。不要输出分析过程、说明文字或 Markdown，只输出合法 JSON。
 
@@ -25,16 +26,17 @@ BOM_INFERENCE_PROMPT = """
 一、核心原则
 ====================
 
-1. 先识别图纸中直接明确出现的材料，再推断柜内必需但图中未逐项列出的辅材。
-2. 图中直接出现的材料必须标记为 drawing_direct。
-3. 基于柜体结构、电路连接、安装要求和低压成套柜常规做法推断的材料必须标记为 rule_inferred。
-4. 不得虚构图中没有依据的品牌、型号、额定值、截面积、长度、数量或尺寸。
-5. 无法可靠确定的字段填写 null，并将 needs_confirmation 设为 true。
-6. 不得输出价格、单价、金额、供应商、品牌推荐或替代型号。
-7. 相同名称、相同规格、相同用途的材料必须合并为一条 BOM；数量应合并计算。
-8. 直接材料和推断材料不得重复。例如图中已经明确标注“保护地线排”，不得再以推断材料重复输出同一地线排。
-9. 如果图中出现“*N”“×N”“N个”“N台”“N路”等数量表达，应正确换算并填入 quantity。
-10. 若图纸表达的是改造、更换、利旧、预留、拆除或本期新增，必须在 evidence 中保留这一性质；不能将利旧或拆除设备当作新增采购材料。
+1. 字段优先级严格为：项目输入附件中明确值 > 图纸/原生描述中明确值 > 基于电路和技术要求的模型推断 > 本地知识库候选。低优先级绝不能覆盖高优先级。
+2. 项目输入附件或图纸中直接出现的材料必须标记为 drawing_direct；并将 selection_source 标记为 input 或 drawing。
+3. 基于柜体结构、电路连接、安装要求推断的材料必须标记为 rule_inferred；selection_source 标记为 model。
+4. 只有当前三类来源均不能确定、且本地知识库存在明确匹配规则时，才可以采用知识库候选；标记为 rule_inferred 和 selection_source=database，且必须待确认。
+5. 不得虚构输入、图纸、知识库都没有依据的品牌、型号、额定值、截面积、长度、数量或尺寸。
+6. 无法可靠确定的字段填写 null，并将 needs_confirmation 设为 true。
+7. 不得输出价格、单价、金额、供应商、品牌推荐或替代型号。
+8. 相同名称、相同规格、相同用途的材料必须合并为一条 BOM；数量应合并计算。
+9. 直接材料和推断材料不得重复。例如图中已经明确标注“保护地线排”，不得再以推断材料重复输出同一地线排。
+10. 如果图中出现“*N”“×N”“N个”“N台”“N路”等数量表达，应正确换算并填入 quantity。
+11. 若图纸表达的是改造、更换、利旧、预留、拆除或本期新增，必须在 evidence 中保留这一性质；不能将利旧或拆除设备当作新增采购材料。
 
 ====================
 二、BOM 覆盖范围
@@ -123,6 +125,7 @@ E. 仅在原生描述明确体现相关需求时考虑
       "quantity": 0,
       "brand": null,
       "source_type": "drawing_direct 或 rule_inferred",
+      "selection_source": "input、drawing、model 或 database",
       "evidence": "该材料来自图纸直接标注，或说明具体推断依据",
       "confidence": 0.0,
       "needs_confirmation": true
@@ -131,7 +134,19 @@ E. 仅在原生描述明确体现相关需求时考虑
 }
 
 ====================
-七、待处理的柜体原生描述
+七、项目输入附件（优先级最高；仅采用可定位的明确字段）
+====================
+
+{project_input_context}
+
+====================
+八、本地知识库候选（最低优先级；只可补全缺失项，不可覆盖输入或图纸）
+====================
+
+{knowledge_base_context}
+
+====================
+九、待处理的柜体原生描述
 ====================
 
 {raw_multimodal_description}
@@ -159,6 +174,9 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
         source_type = raw.get("source_type")
         if source_type not in {"drawing_direct", "rule_inferred"}:
             source_type = "rule_inferred"
+        selection_source = str(raw.get("selection_source") or "model").lower()
+        if selection_source not in {"input", "drawing", "model", "database"}:
+            selection_source = "model"
         result.append(BomItem(
             item_id=uuid.uuid4().hex[:10], cabinet_no=cabinet_no,
             material_name=str(raw["material_name"]), specification=raw.get("specification") or None,
@@ -167,6 +185,7 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
             evidence=str(raw.get("evidence") or "No evidence provided."),
             confidence=float(raw.get("confidence", 0) or 0),
             needs_confirmation=bool(raw.get("needs_confirmation", source_type == "rule_inferred")),
+            selection_source=selection_source,
         ))
     return result
 
@@ -192,6 +211,8 @@ def _process_one(
     text: CompatibleChatClient | None,
     offline: bool,
     output_dir: Path,
+    project_input_context: str,
+    knowledge_base: KnowledgeBase | None,
 ) -> list[CabinetResult]:
     cabinet_no = f"P{crop.page_number:02d}_{crop.cabinet_id}"
     cabinet_dir = output_dir / cabinet_no
@@ -211,9 +232,14 @@ def _process_one(
         (cabinet_dir / "02_multimodal_raw_description.txt").write_text(raw, encoding="utf-8")
         if not text:
             raise RuntimeError("Text model is unavailable; BOM inference was skipped.")
-        prompt = BOM_INFERENCE_PROMPT.replace("{raw_multimodal_description}", raw)
+        knowledge_context = knowledge_base.prompt_context(raw, project_input_context) if knowledge_base else "本地知识库未配置。"
+        prompt = (BOM_INFERENCE_PROMPT
+            .replace("{project_input_context}", project_input_context)
+            .replace("{knowledge_base_context}", knowledge_context)
+            .replace("{raw_multimodal_description}", raw))
+        (cabinet_dir / "03_bom_prompt.txt").write_text(prompt, encoding="utf-8")
         response = text.chat([{"role": "user", "content": prompt}])
-        (cabinet_dir / "03_text_bom_response.txt").write_text(response, encoding="utf-8")
+        (cabinet_dir / "04_text_bom_response.txt").write_text(response, encoding="utf-8")
         payloads = _response_payloads(response)
         results: list[CabinetResult] = []
         for index, payload in enumerate(payloads, start=1):
@@ -234,8 +260,9 @@ def _process_one(
             if len(payloads) > 1:
                 (target_dir / "01_cabinet_crop.png").write_bytes(image_path.read_bytes())
                 (target_dir / "02_multimodal_raw_description.txt").write_text(raw, encoding="utf-8")
-                (target_dir / "03_text_bom_response.txt").write_text(response, encoding="utf-8")
-            (target_dir / "04_bom.json").write_text(
+                (target_dir / "03_bom_prompt.txt").write_text(prompt, encoding="utf-8")
+                (target_dir / "04_text_bom_response.txt").write_text(response, encoding="utf-8")
+            (target_dir / "05_bom.json").write_text(
                 json.dumps({
                     "cabinet_no": item_result.cabinet_no,
                     "cabinet_name": item_result.cabinet_name,
@@ -263,11 +290,16 @@ def process_cabinets(
     offline: bool,
     output_dir: Path,
     workers: int,
+    project_input_context: str = "",
+    knowledge_base: KnowledgeBase | None = None,
 ) -> tuple[list[CabinetResult], list[BomItem], list[str]]:
     output_dir.mkdir(parents=True, exist_ok=True)
     results: list[CabinetResult] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = [pool.submit(_process_one, crop, vision, text, offline, output_dir) for crop in crops]
+        futures = [pool.submit(
+            _process_one, crop, vision, text, offline, output_dir,
+            project_input_context, knowledge_base,
+        ) for crop in crops]
         for future in as_completed(futures):
             results.extend(future.result())
     results.sort(key=lambda item: item.cabinet_no)

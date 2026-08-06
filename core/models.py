@@ -54,8 +54,16 @@ class BomItem:
     evidence: str = ""
     confidence: float = 0.0
     needs_confirmation: bool = True
+    # Where brand/model/quantity selection came from.  This is separate from
+    # source_type (drawing-direct vs inferred) so priority remains auditable.
+    selection_source: str = "model"
+    product_id: Optional[str] = None
     unit_price: Optional[float] = None
     amount: Optional[float] = None
+    price_type: Optional[str] = None
+    price_source: Optional[str] = None
+    price_confidence: Optional[float] = None
+    price_observed_at: Optional[str] = None
 
 
 @dataclass
@@ -66,6 +74,7 @@ class AnalysisReport:
     facts: DrawingFact = field(default_factory=DrawingFact)
     bom: list[BomItem] = field(default_factory=list)
     summary: list[dict[str, Any]] = field(default_factory=list)
+    quote: dict[str, Any] = field(default_factory=dict)
     issues: list[dict[str, Any]] = field(default_factory=list)
     status: str = "created"
     generated_at: str = ""

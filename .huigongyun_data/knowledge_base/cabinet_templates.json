@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "templates": [
+    {
+      "template_id": "blokset.form3b.standard",
+      "cabinet_aliases": ["BlokSeT", "Blokset", "BLOKSET"],
+      "partition": "Form 3b",
+      "protection": ["IP31", "IP3X"],
+      "maintenance": "后维护",
+      "common_materials": ["柜体框架", "安装板/隔板", "母排系统", "零线排", "保护地线排", "端子及标记", "柜内线槽和固定件"],
+      "optional_by_function": {
+        "incoming": ["框架断路器", "多功能表", "电流互感器", "SPD及后备保护"],
+        "outgoing": ["塑壳断路器或微型断路器", "出线端子", "回路标记"],
+        "ats": ["WTS/ATMT", "控制器", "辅助触点"],
+        "vfd": ["ATV630", "DV/DT滤波器", "输入隔离/保护开关"],
+        "soft_start": ["ATS480", "隔离开关"],
+        "compensation": ["EasyCan电容/电抗", "晶闸管投切开关", "SVG主开关"]
+      },
+      "selection_notes": ["宽度不能只按柜型默认，应结合元件安装方式、母线和抽屉/插拔要求。", "N排、PE排和母线截面优先采用配置说明或主元件清单。"],
+      "evidence": ["项目B_报价说明.docx", "项目C_配置说明.docx", "项目B/C主元件清单"],
+      "confidence": 0.9
+    },
+    {
+      "template_id": "prisma.small_distribution",
+      "cabinet_aliases": ["Prisma", "配电柜", "空调配电柜"],
+      "partition": null,
+      "protection": ["IP31"],
+      "maintenance": "按项目说明",
+      "common_materials": ["金属框架柜体", "三相配电母排", "零线排", "保护地线排", "端子和固定件"],
+      "optional_by_function": {
+        "incoming": ["ATS", "多功能电表", "SPD及后备保护"],
+        "outgoing": ["63A/3P塑壳或微型断路器", "出线端子"]
+      },
+      "selection_notes": ["项目A参考结果中 Prisma 仅作为柜体型号观察，不代表所有空调柜必须使用 Prisma。"],
+      "evidence": ["项目A参考报价结果.xlsx"],
+      "confidence": 0.7
+    },
+    {
+      "template_id": "mcc.process",
+      "cabinet_aliases": ["MCC", "电机控制中心", "工艺配电"],
+      "partition": null,
+      "protection": ["按项目"],
+      "maintenance": "按项目说明",
+      "common_materials": ["进线开关", "馈线保护", "接触器/软起/变频器", "控制回路", "端子和标记", "母排和接地排"],
+      "optional_by_function": {
+        "direct_start": ["塑壳断路器", "接触器", "热继电器"],
+        "vfd": ["变频器", "输入保护", "DV/DT滤波器"],
+        "soft_start": ["软起动器", "隔离开关"],
+        "instrumentation": ["多功能表", "电流互感器"]
+      },
+      "selection_notes": ["设备清单只有功率、电压、控制方式时，最多生成选型候选，不能直接锁定精确型号。"],
+      "evidence": ["项目D设备清单", "项目D参考报价结果.xlsx", "项目C_配置说明.docx"],
+      "confidence": 0.82
+    }
+  ]
+}

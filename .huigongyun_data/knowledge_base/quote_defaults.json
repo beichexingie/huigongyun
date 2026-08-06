@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "tax": {
+    "default_vat_rate": 0.13,
+    "default_tax_included": null,
+    "note": "样例A报价说明写明包含13%增值税，但新项目应允许人工覆盖。"
+  },
+  "price_mode": {
+    "default": "list_price",
+    "allowed": ["list_price", "discounted_price", "budget_estimate", "pending_confirmation"],
+    "discount_factor_default": 1.0,
+    "discount_factor_editable": true,
+    "note": "没有可靠成本价/折扣系数时默认按表价或标记待确认，不推断成本。"
+  },
+  "extra_costs": {
+    "labor": {"enabled_by_default": false, "mode": "manual_or_rate_table", "amount": null},
+    "freight": {"enabled_by_default": false, "mode": "manual_or_route_rate", "amount": null},
+    "packaging": {"enabled_by_default": false, "mode": "manual_or_per_cabinet_rate", "amount": null},
+    "commissioning": {"enabled_by_default": false, "mode": "manual", "amount": null}
+  },
+  "approval": {
+    "require_confirmation_for": ["missing_model", "ambiguous_brand", "stale_price", "inferred_quantity", "discount_factor", "extra_cost"],
+    "stale_after_days": 90
+  }
+}

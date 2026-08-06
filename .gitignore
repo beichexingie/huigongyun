@@ -3,6 +3,11 @@ __pycache__/
 .env
 
 .huigongyun_data/
+!.huigongyun_data/
+!.huigongyun_data/knowledge_base/
+!.huigongyun_data/knowledge_base/*.json
+!.huigongyun_data/knowledge_base/README.md
+.huigongyun_data/bom_reports/
 **/.tesscache/
 
 .DS_Store

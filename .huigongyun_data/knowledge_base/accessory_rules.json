@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0",
+  "rules": [
+    {
+      "rule_id": "ats.controller",
+      "trigger": {"any_material_alias": ["ATS", "WTS", "ATMT", "双电源切换开关", "双电源开关"]},
+      "outputs": [{"canonical_name": "ATS控制器", "specification": "D型控制器或项目指定控制器", "unit": "只", "quantity_formula": "1 per ATS", "candidate_product_ids": []}],
+      "evidence": "项目B/C配置说明均将 WTS/ATMT 与 D 型或 Mic 控制器绑定。",
+      "confidence": 0.9,
+      "requires_confirmation": true
+    },
+    {
+      "rule_id": "spd.backup",
+      "trigger": {"any_material_alias": ["浪涌保护器", "SPD", "iPRF", "iPRD", "iPRU"]},
+      "outputs": [{"canonical_name": "SPD专用后备保护", "specification": "按SPD系列匹配 iSCB1/iSCB2 或同等专用后备保护", "unit": "只", "quantity_formula": "1 per SPD", "candidate_product_ids": ["spd.backup.iscb1"]}],
+      "evidence": "项目B/C配置说明明确要求 iSCB1 或 iSCB2 专用后备保护。",
+      "confidence": 0.94,
+      "requires_confirmation": true
+    },
+    {
+      "rule_id": "mccb.accessories",
+      "trigger": {"any_material_alias": ["塑壳断路器", "NSX", "交流塑壳断路器"]},
+      "outputs": [{"canonical_name": "辅助触点（NSX）", "specification": "OF", "unit": "只", "quantity_formula": "0 unless electrical status/control is required; otherwise 1 per controlled breaker"}, {"canonical_name": "分励脱扣器", "specification": "MX，电压按控制电源", "unit": "只", "quantity_formula": "1 per emergency-trip or remote-trip circuit"}, {"canonical_name": "延伸旋转手柄", "specification": "按门板操作要求", "unit": "只", "quantity_formula": "1 per door-operated breaker"}],
+      "evidence": "项目D参考 BOM 反复出现 OF、MX 和 NSX 手柄；是否配置取决于控制、消防和门板操作要求。",
+      "confidence": 0.86,
+      "requires_confirmation": true
+    },
+    {
+      "rule_id": "busbar.support",
+      "trigger": {"any_material_alias": ["主母线", "母排", "母线", "三相配电母排"]},
+      "outputs": [{"canonical_name": "母排绝缘支撑件", "specification": "按母排截面、短时耐受电流和柜型匹配", "unit": "套", "quantity_formula": "按柜体和母排长度核算"}, {"canonical_name": "零线排", "specification": "按项目要求，通常为相线截面的50%或图纸指定", "unit": "套", "quantity_formula": "1 per cabinet section"}, {"canonical_name": "保护地线排", "specification": "按项目要求，必要时与机架可靠连接", "unit": "套", "quantity_formula": "1 per cabinet section"}],
+      "evidence": "项目B/C配置说明给出 N 排、PE 排、裸铜母线和母线伸出柜体 200mm 的明确要求。",
+      "confidence": 0.84,
+      "requires_confirmation": true
+    },
+    {
+      "rule_id": "vfd.filter",
+      "trigger": {"any_material_alias": ["变频器", "ATV630", "VFD"]},
+      "outputs": [{"canonical_name": "DV/DT滤波器", "specification": "按变频器功率、电压和电缆长度选型", "unit": "套", "quantity_formula": "1 per VFD output circuit", "candidate_product_ids": []}],
+      "evidence": "项目C配置说明明确要求变频回路出线配置 DV/DT 滤波器。",
+      "confidence": 0.95,
+      "requires_confirmation": true
+    },
+    {
+      "rule_id": "cabinet.wiring",
+      "trigger": {"cabinet_present": true},
+      "outputs": [{"canonical_name": "柜内动力/控制导线", "specification": "截面、颜色和耐压等级按回路及规范核定", "unit": "米", "quantity_formula": "按回路和柜体尺寸核算"}, {"canonical_name": "线槽及线缆固定件", "specification": "按柜体宽度、深度和线缆数量核算", "unit": "套", "quantity_formula": "按柜体核算"}, {"canonical_name": "端子、端板和标记条", "specification": "按进出线回路端子数量核算", "unit": "套", "quantity_formula": "按回路核算"}],
+      "evidence": "四个样例均体现柜体制造所需的端子、标记、固定和接线辅材，但数量不能仅凭主干图固定生成。",
+      "confidence": 0.72,
+      "requires_confirmation": true
+    },
+    {
+      "rule_id": "cabinet.environment",
+      "trigger": {"cabinet_type_alias": ["BlokSeT", "配电柜", "低压柜"], "only_if": ["环境控制要求", "温湿度控制器", "柜内加热/散热要求"]},
+      "outputs": [{"canonical_name": "温湿度控制器", "specification": "ATH48G-11 或项目指定型号", "unit": "只", "quantity_formula": "1 per cabinet section"}, {"canonical_name": "柜内风机", "specification": "按散热计算选型", "unit": "只", "quantity_formula": "按热设计核算"}],
+      "evidence": "项目C清单包含 ATH48G-11；项目A参考报价包含风机。两者都不能因柜体存在而无条件添加。",
+      "confidence": 0.7,
+      "requires_confirmation": true
+    }
+  ]
+}

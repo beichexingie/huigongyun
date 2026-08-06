@@ -62,12 +62,43 @@ class Handler(SimpleHTTPRequestHandler):
 
     def send_file(self, path: Path, content_type: str, filename: str) -> None:
         payload = path.read_bytes()
+        self.send_bytes(payload, content_type, filename)
+
+    def send_bytes(self, payload: bytes, content_type: str, filename: str) -> None:
         self.send_response(200)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(filename)}")
+        # Header values are Latin-1 encoded by BaseHTTPRequestHandler.  Keep
+        # an ASCII fallback and put the real (possibly Chinese) name in the
+        # RFC 5987 filename* parameter.
+        safe_name = Path(filename).name
+        self.send_header(
+            "Content-Disposition",
+            f'attachment; filename="download"; filename*=UTF-8\'\'{quote(safe_name)}',
+        )
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path != "/api/requote":
+            self.send_json({"error": "不支持的 POST 接口"}, 404)
+            return
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0 or length > 2_000_000:
+            self.send_json({"error": "请求体为空或超过 2MB"}, 400)
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json({"error": "请求体必须是 UTF-8 JSON"}, 400)
+            return
+        project = str(payload.get("project") or "") if isinstance(payload, dict) else ""
+        if project not in project_names():
+            self.send_json({"error": "无效项目"}, 404)
+            return
+        result = SERVICE.requote(project, payload)
+        self.send_json(result, 200 if not result.get("error") else 404)
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -93,6 +124,7 @@ class Handler(SimpleHTTPRequestHandler):
                 cabinet_dir = run_dir / "cabinets" / cabinet_no
                 if not cabinet_no or not cabinet_dir.is_dir():
                     continue
+                bom_name = "05_bom.json" if (cabinet_dir / "05_bom.json").is_file() else "04_bom.json"
                 cabinets.append({
                     "cabinet_no": cabinet_no,
                     "cabinet_name": row.get("cabinet_name") or cabinet_no,
@@ -100,7 +132,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "error": row.get("error"),
                     "image_url": f"/api/cabinet-file?project={project}&cabinet={cabinet_no}&name=01_cabinet_crop.png",
                     "raw_url": f"/api/cabinet-file?project={project}&cabinet={cabinet_no}&name=02_multimodal_raw_description.txt",
-                    "bom_url": f"/api/cabinet-file?project={project}&cabinet={cabinet_no}&name=04_bom.json",
+                    "bom_url": f"/api/cabinet-file?project={project}&cabinet={cabinet_no}&name={bom_name}",
                 })
             self.send_json({"cabinets": cabinets})
             return
@@ -116,7 +148,7 @@ class Handler(SimpleHTTPRequestHandler):
             project = query.get("project", [""])[0]
             cabinet = query.get("cabinet", [""])[0]
             name = query.get("name", [""])[0]
-            allowed = {"01_cabinet_crop.png", "02_multimodal_raw_description.txt", "04_bom.json"}
+            allowed = {"01_cabinet_crop.png", "02_multimodal_raw_description.txt", "03_bom_prompt.txt", "03_text_bom_response.txt", "04_text_bom_response.txt", "04_bom.json", "05_bom.json"}
             if not cabinet or name not in allowed:
                 self.send_json({"error": "无效的柜体文件请求"}, 400)
                 return
@@ -131,12 +163,7 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/export/json":
             project = query.get("project", [""])[0]
             payload = json.dumps(SERVICE.load(project), ensure_ascii=False, indent=2).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Disposition", f"attachment; filename={project or 'bom'}_report.json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self.send_bytes(payload, "application/json; charset=utf-8", f"{project or 'bom'}_report.json")
             return
         if parsed.path == "/api/export/csv":
             project = query.get("project", [""])[0]
@@ -145,17 +172,22 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json({"error": "尚未生成 BOM 表格"}, 404)
                 return
             payload = target.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/csv; charset=utf-8")
-            self.send_header("Content-Disposition", f"attachment; filename={project or 'bom'}_bom.csv")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self.send_bytes(payload, "text/csv; charset=utf-8", f"{project or 'bom'}_bom.csv")
             return
         if parsed.path == "/api/export/excel":
             project = query.get("project", [""])[0]
             run_dir = run_directory(project)
-            candidates = sorted(run_dir.glob("*_BOM.xlsx")) if run_dir else []
+            # Current reports use ``项目BOM.xlsx`` while older runs may use
+            # ``<project>_BOM.xlsx``.  Accept both naming conventions.
+            candidates = []
+            if run_dir:
+                preferred = run_dir / "项目BOM.xlsx"
+                if preferred.is_file():
+                    candidates.append(preferred)
+                candidates.extend(
+                    path for path in sorted(run_dir.glob("*_BOM.xlsx"))
+                    if path not in candidates
+                )
             if not candidates:
                 self.send_json({"error": "尚未生成项目 Excel"}, 404)
                 return
