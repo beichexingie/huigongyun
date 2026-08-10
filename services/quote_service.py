@@ -15,11 +15,11 @@ PRICE_ESTIMATION_PROMPT = """
 1. 不得声称访问了网站、供应商或实时价格；这不是实时报价。
 2. 估价只用于学生工程预算，必须保守并标记为估算，置信度不得超过 0.45。
 3. 输入资料中明确的型号、品牌和规格优先；不得用泛化经验覆盖它们。
-4. 无法给出合理估计时，unit_price 填 null，不得编造。
-5. 不估算数量为空的“按长度/按回路核算”辅材。
+4. 必须为输入中的每一项给出一个非负预算单价；这是项目初步报价的默认值，不是实时询价或供应商承诺。
+5. 即便规格不完整或数量为暂定值，也要按材料类别、单位和工程常识给出保守的初始预算价，并在 reason 中说明估价前提。
 6. 金额单位为人民币元，单价必须为非负数字。
 7. 只输出合法 JSON，不要输出 Markdown：
-{"estimates":[{"item_id":"","unit_price":null,"confidence":0.0,"reason":""}]}
+{"estimates":[{"item_id":"","unit_price":0.0,"confidence":0.0,"reason":""}]}
 
 项目输入附件（优先级最高）：
 {project_input}
@@ -38,6 +38,70 @@ def _as_price(value: Any) -> float | None:
     return price
 
 
+# This is deliberately a small, transparent last-resort table rather than an
+# attempt to masquerade as a supplier price database.  It means a student
+# project can still export a complete *budget* quote when Serper, the local
+# price table, or the text model cannot return a usable price.  A human quote
+# always takes precedence and the resulting rows remain marked for review.
+_BUDGET_DEFAULTS: tuple[tuple[tuple[str, ...], float, str], ...] = (
+    (("柜体", "配电柜", "配电箱", "机柜"), 4500.0, "柜体/结构件暂估"),
+    (("框架断路器", "acb"), 18000.0, "框架断路器暂估"),
+    (("双电源", "ats", "wts", "atmt"), 6500.0, "双电源切换装置暂估"),
+    (("塑壳断路器", "mccb", "nsx"), 1200.0, "塑壳断路器暂估"),
+    (("微型断路器", "微断", "mcb", "ic65"), 120.0, "微型断路器暂估"),
+    (("浪涌", "防雷", "spd", "iprf"), 850.0, "浪涌保护器暂估"),
+    (("电流互感器", "ct"), 180.0, "电流互感器暂估"),
+    (("电表", "多功能表", "仪表", "pm"), 950.0, "仪表暂估"),
+    (("接触器", "继电器", "控制器", "按钮", "指示灯"), 180.0, "控制元件暂估"),
+    (("端子", "端板", "标记", "线号"), 80.0, "端子及标识暂估"),
+    (("母排", "铜排", "零线排", "地线排", "接地排"), 600.0, "母排/接地排暂估"),
+    (("导线", "电缆", "线槽", "扎带", "固定件", "绝缘"), 150.0, "布线辅材暂估"),
+    (("风机", "温湿度", "加热器"), 260.0, "柜内环境附件暂估"),
+)
+
+
+def _fallback_budget_price(item: BomItem) -> tuple[float, str]:
+    """Return a deterministic initial price when no price source is available."""
+    text = f"{item.material_name} {item.specification or ''}".casefold()
+    for keywords, price, reason in _BUDGET_DEFAULTS:
+        if any(keyword.casefold() in text for keyword in keywords):
+            return price, reason
+    # Unit-sensitive generic values keep common low-value accessories from
+    # inheriting an implausibly high item price.
+    if item.unit == "米":
+        return 25.0, "按米计通用材料暂估"
+    if item.unit in {"个", "只"}:
+        return 100.0, "通用元器件暂估"
+    if item.unit == "套":
+        return 300.0, "通用成套辅材暂估"
+    return 500.0, "未分类材料暂估"
+
+
+def _complete_budget_fields(items: list[BomItem]) -> int:
+    """Fill safe, visibly provisional fields needed for a complete budget sheet.
+
+    The original unknown values are retained in evidence; these placeholders
+    never claim to be an input/drawing fact and are always reviewable.
+    """
+    completed = 0
+    for item in items:
+        changes: list[str] = []
+        if not item.specification:
+            item.specification = "未指定型号（预算暂定）"
+            changes.append("规格型号暂按未指定型号")
+        if not item.brand:
+            item.brand = "未指定品牌（预算暂按通用）"
+            changes.append("品牌暂按通用")
+        if not isinstance(item.quantity, (int, float)) or float(item.quantity) < 0:
+            item.quantity = 1.0
+            changes.append("数量暂按1项")
+        if changes:
+            item.needs_confirmation = True
+            item.evidence = f"{item.evidence}; 预算兜底：{'，'.join(changes)}".strip("; ")
+            completed += 1
+    return completed
+
+
 def _estimate_missing_prices(
     items: list[BomItem],
     client: CompatibleChatClient | None,
@@ -48,7 +112,7 @@ def _estimate_missing_prices(
     if not candidates:
         return {}, [], {}
     if offline or not client:
-        return {}, ["文本模型未配置，缺价项保留待人工确认。"], {}
+        return {}, ["文本模型未配置，缺价项将采用本地预算默认值。"], {}
     payload = [
         {
             "item_id": item.item_id,
@@ -69,8 +133,8 @@ def _estimate_missing_prices(
         response = client.chat([{"role": "user", "content": prompt}])
         trace["quote_response"] = response
         data = extract_json(response)
-    except LlmError as exc:
-        return {}, [f"价格估算模型调用失败: {exc}"], trace
+    except (LlmError, ValueError, TypeError) as exc:
+        return {}, [f"价格估算模型调用失败，将采用本地预算默认值: {exc}"], trace
     estimates: dict[str, dict[str, Any]] = {}
     allowed_ids = {item.item_id for item in candidates}
     for row in data.get("estimates", []):
@@ -117,6 +181,11 @@ def build_quote(
             item.needs_confirmation = True
         direct_prices += 1
 
+    # This happens after input/local/web matching so it cannot suppress a
+    # later higher-priority selection source, but before the price model so
+    # every line sent to it has quoteable fields.
+    provisional_field_count = _complete_budget_fields(items)
+
     estimates, errors, trace = _estimate_missing_prices(items, client, offline, project_input)
     estimated_prices = 0
     for item in items:
@@ -133,6 +202,24 @@ def build_quote(
         item.needs_confirmation = True
         estimated_prices += 1
 
+    # The model is helpful but not a single point of failure.  Never emit a
+    # blank price/amount line in the budget worksheet merely because it was
+    # unavailable, truncated its JSON, or skipped a low-value accessory.
+    default_prices = 0
+    for item in items:
+        if item.unit_price is not None:
+            continue
+        price, reason = _fallback_budget_price(item)
+        item.unit_price = price
+        item.price_type = "budget_default"
+        item.price_source = "local_budget_default_table"
+        item.price_confidence = 0.15
+        item.price_observed_at = None
+        item.amount = round(price * float(item.quantity or 0), 2)
+        item.evidence = f"{item.evidence}; 预算兜底单价：{reason}".strip("; ")
+        item.needs_confirmation = True
+        default_prices += 1
+
     lines = []
     subtotal = 0.0
     pending_count = 0
@@ -142,7 +229,7 @@ def build_quote(
             subtotal += item.amount
         else:
             pending_count += 1
-        if item.price_type == "model_estimate":
+        if item.price_type in {"model_estimate", "budget_default"}:
             estimated_count += 1
         lines.append({
             "item_id": item.item_id,
@@ -164,13 +251,15 @@ def build_quote(
     extras = defaults.get("extra_costs", {}) if isinstance(defaults, dict) else {}
     return {
         "currency": "CNY",
-        "price_mode": (defaults.get("price_mode", {}) if isinstance(defaults, dict) else {}).get("default", "pending_confirmation"),
+        "price_mode": "budget_estimate",
         "subtotal_known_or_estimated": round(subtotal, 2),
         "total": None if pending_count else round(subtotal, 2),
         "pending_line_count": pending_count,
         "estimated_line_count": estimated_count,
+        "budget_default_line_count": default_prices,
+        "provisional_field_line_count": provisional_field_count,
         "direct_price_line_count": direct_prices,
         "extra_costs": extras,
         "lines": lines,
-        "notice": "本报价仅使用可追溯表价、人工覆盖或模型预算估算；成本价、折扣、运费和人工费未获得项目依据时不自动编造。",
+        "notice": "这是完整的初步预算报价：优先采用输入、公开表价和人工覆盖；其余由模型或本地预算默认值补齐。所有“预算暂定/预算默认”行均可直接人工修改，不能作为供应商正式报价或成本价。",
     }, errors, trace

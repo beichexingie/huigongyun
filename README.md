@@ -16,6 +16,20 @@
 7. 字段优先级为：项目输入明确值 > 模型判断 > 本地知识库默认值；缺价时才进入模型预算估算/人工确认。
 8. 汇总所有柜体 BOM，生成项目 JSON、CSV 和 Excel。
 
+如果配置了 `SERPER_API_KEY`，系统会在初步 BOM 之后增加可选的网络研究阶段：
+
+```text
+DeepSeek 生成检索计划
+→ Serper 返回搜索/购物结果
+→ DeepSeek 提取候选型号、参数和公开价格
+→ 写入待确认的网络观察结果
+→ 再进入报价流程
+```
+
+网络研究只针对缺少品牌、型号、关键参数或价格的高价值主元件，不会覆盖项目输入或图纸中的明确字段。网络价格标记为 `web_observation`，始终需要人工确认；搜索过程保存在运行目录的 `06_web_research.json`。未配置 Serper Key 或启用离线模式时，该阶段自动跳过。
+
+每次成功检索后，Serper 的搜索/购物摘要和“来源已验证”的模型候选会累计保存到 `.huigongyun_data/knowledge_base/web_research_candidates.json`。它是独立的待审核候选库，不参与运行时选型或报价，避免把一次搜索结果直接当作可靠知识。
+
 ## 已完成工作
 
 - 支持 PDF 高 DPI 渲染，默认 400 DPI，可在 `.env` 调整。
@@ -43,6 +57,35 @@ TEXT_LLM_API_KEY=你的文本模型Key
 TEXT_LLM_MODEL=你的文本模型名称
 TEXT_LLM_API_URL=模型接口地址
 ```
+
+可选的 Serper 配置：
+
+```dotenv
+SERPER_API_KEY=你的SerperKey
+SERPER_API_URL=https://google.serper.dev/search
+SERPER_NUM_RESULTS=5
+WEB_RESEARCH_MAX_ITEMS=8
+WEB_RESEARCH_CACHE_DAYS=7
+WEB_RESEARCH_ARCHIVE_CANDIDATES=true
+WEB_RESEARCH_CANDIDATE_MAX_RECORDS=3000
+```
+
+Serper Key 只从本地 `.env` 读取，不会写入报告或知识库。搜索结果会缓存到 `.huigongyun_data/web_search_cache/`，避免重复消耗配额。
+
+审核网络候选后，可选择性提升到正式知识库：
+
+```powershell
+# 查看模型已从来源中提取出的元器件候选
+python -m tools.promote_web_research_candidate --list
+
+# 审核某条候选后，导入产品目录和“待确认”的价格观察
+python -m tools.promote_web_research_candidate --candidate-id research.xxxx --as both
+
+# 仅当确认型号、公开价格、税费口径均可用于报价时，才启用价格
+python -m tools.promote_web_research_candidate --candidate-id research.xxxx --as price --enable-price
+```
+
+搜索证据记录本身不能自动导入；只有带来源链接、品牌/型号/公开价格的候选才能被上述命令提升。
 
 常用参数：
 
@@ -94,6 +137,7 @@ cabinets/<柜体编号>/
   04_text_bom_response.txt           # 文本模型 BOM 原始响应
   05_bom.json                        # 该柜体最终 BOM
 <项目名>_BOM.xlsx                    # 项目级 Excel
+07_web_research_candidate_archive.json # 本次检索候选入库统计
 ```
 
 Excel 包含：

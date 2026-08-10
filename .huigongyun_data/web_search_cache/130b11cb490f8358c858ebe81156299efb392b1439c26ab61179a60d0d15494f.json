@@ -1,0 +1,43 @@
+{
+  "query": "双电源转换开关 ATS 型号",
+  "cached": false,
+  "fetched_at": "2026-08-10T20:18:09",
+  "organic": [
+    {
+      "title": "双电源自动转换开关",
+      "link": "https://new.abb.com/low-voltage/zh/products/switches/automatic-transfer-switches",
+      "snippet": "ABB双电源自动转换开关（ATS，30至4000 A）具有可靠功能和出色特性，在生产车间、码头、机场和数据中心等一系列广泛应用中帮助客户实现安全供电。 ABB为旗下的自动转换 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "双电源智能控制器（ATS控制器） - 华为",
+      "link": "https://support.huawei.com/enterprise/zh/doc/EDOC1100435405/f91ce028",
+      "snippet": "ATS022自动转换开关,当一路电源发生故障时,通过电源开关来选择供电线路确保负载供电。而电源开关可以是自动断路器或隔离开关。",
+      "date": "Jun 6, 2026",
+      "position": 2
+    },
+    {
+      "title": "双电源切换开关",
+      "link": "https://baike.baidu.com/item/%E5%8F%8C%E7%94%B5%E6%BA%90%E5%88%87%E6%8D%A2%E5%BC%80%E5%85%B3/3254501",
+      "snippet": "ATS（Automatic transfer switching equipment），自动转换开关。ATS主要用在紧急供电系统，将负载电路从一个电源自动换接至另一个（备用）电源的开关电器，以确保 ...",
+      "date": null,
+      "position": 3
+    },
+    {
+      "title": "双电源自动转换开关",
+      "link": "https://www.eaton.com.cn/content/dam/eaton/products/industrialcontrols-drives-automation-sensors/variable-frequency-drives/china/matsf/eaton-ats-matsf-catalogs-zh-cn.pdf",
+      "snippet": "型号：MATSF-125. 功能：互为备用. 电压变比：001. 通讯地址：001. 欠压值：170 恢复 ... 自动转换开关电器. UNIT B 双电源自动转换开关分体式控制器. 电源，分析电压 ...",
+      "date": null,
+      "position": 4
+    },
+    {
+      "title": "双电源电动转换开关",
+      "link": "https://new.abb.com/low-voltage/zh/products/switches/motor-operated-change-over-switches",
+      "snippet": "ABB双电源电动转换开关可以胜任32至2500 A(IEC)的所有应用。 转换开关(ATS,30至4000 A),可靠功能网页… 熔断器(2至1600 A、500 V和690 V) 网页",
+      "date": null,
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

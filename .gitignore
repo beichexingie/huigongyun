@@ -7,6 +7,7 @@ __pycache__/
 !.huigongyun_data/knowledge_base/
 !.huigongyun_data/knowledge_base/*.json
 !.huigongyun_data/knowledge_base/README.md
+.huigongyun_data/knowledge_base/web_research_candidates.json
 .huigongyun_data/bom_reports/
 **/.tesscache/
 

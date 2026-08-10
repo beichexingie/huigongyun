@@ -1,0 +1,43 @@
+{
+  "query": "SPD 后备保护器 断路器",
+  "cached": false,
+  "fetched_at": "2026-08-10T20:18:15",
+  "organic": [
+    {
+      "title": "大恒SCB T08/100 系列SPD专用后备保护器",
+      "link": "https://www.spd-th.com/products-detail.php?Category_ID=139&Info_ID=502",
+      "snippet": "1、SCB可对通过的工频电流和雷电流实现选择性分断，能有效保护SPD因异常暂态过电压时SPD发生熔穿短路，造成严重火灾事故。 2、对通过的工频电流和雷电流实现选择性分断，能 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "后备保护器（SCB）、断路器（CB）的区别与应用",
+      "link": "https://zhuanlan.zhihu.com/p/679509730",
+      "snippet": "其中，电涌保护器（SPD）、后备保护器（SCB）和断路器（CB）是三种常见的保护设备，但它们各自具有不同的功能和特点。很多人对这三类保护设备的区别、作用 ...",
+      "date": "Jan 24, 2024",
+      "position": 2
+    },
+    {
+      "title": "后备保护器SCB、断路器CB的行业应用解决方案",
+      "link": "https://m.zcool.com.cn/article/ZMTYxMDE5Ng==.html",
+      "snippet": "后备保护器SCB是一种用于SPD前端进行过电流保护的装置，是SPD的专用外部脱离器。断路器CB是一种用于切断和接通电路的开关装置，具有过载、短路和欠压等 ...",
+      "date": "Feb 19, 2024",
+      "position": 3
+    },
+    {
+      "title": "多用途SPD专用后备保护器",
+      "link": "https://www.dehn.cn/zh-hans/cn-dehn-scb",
+      "snippet": "1）产品体积小，即使与1级电涌保护器配合的产品，单极宽度也仅为18mm； · 2）可在很短的时间内切断3 A以上的短路电流，防止电涌保护器因故障而起火，完美地弥补传统后备保护 ...",
+      "date": null,
+      "position": 4
+    },
+    {
+      "title": "后备保护器和浪涌保护器区别在哪里？【易造防雷】",
+      "link": "https://www.eyzao168.com/article/456.html",
+      "snippet": "... 断路器，现在一般单指浪涌专用后备保护器。其在线路中的作用是串联在SPD所在支路的SPD前方，在SPD损坏或者劣化时，及时切断工频续流防止SPD起火的装置。",
+      "date": "Jan 4, 2023",
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

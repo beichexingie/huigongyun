@@ -1,0 +1,43 @@
+{
+  "query": "SPD 浪涌保护器 选型",
+  "cached": false,
+  "fetched_at": "2026-08-10T20:18:04",
+  "organic": [
+    {
+      "title": "浪涌保护器怎么选型？参数大小、规格型号一文详解！",
+      "link": "https://www.ansunspd.com/service/414.html",
+      "snippet": "一、浪涌保护器一级二级三级、B级C级D级、T1级T2级的含义； · 二、浪涌保护器最大持续工作电压Uc的选择； · 三、浪涌保护器通流容量大小（Iimp、In、Imax）的选择； · 四、 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "一文速通：浪涌保护器的等级、参数及选型",
+      "link": "https://zhuanlan.zhihu.com/p/4292580454",
+      "snippet": "浪涌保护器通常根据其耐受能力和安装位置的不同，被划分为T1、T2、T3三个等级。 T1级SPD：经过10/350μs波形冲击试验，雷电涌耐受力最强，适用于存在直接 ...",
+      "date": "Oct 31, 2024",
+      "position": 2
+    },
+    {
+      "title": "电子元器件之-浪涌保护器SPD：电路安全的“守护者”",
+      "link": "https://boardensh.com/news/components-spd/",
+      "snippet": "开关型SPD：基于气体放电管（GDT）或火花间隙，通过电弧放电泄放大电流，适合高能量雷击防护。 · 限压型SPD：采用压敏电阻（MOV）或瞬态抑制二极管（TVS），通过非线性电阻 ...",
+      "date": null,
+      "position": 3
+    },
+    {
+      "title": "浪涌保护器大小怎么选？点击带你了解！_ZVD中为防 ... - 防雷器",
+      "link": "https://www.zvspd.com/knowledge/102099.html",
+      "snippet": "第三级防雷环境因为属于末端，其可能承受的浪涌能量也会小很多，所以第三级浪涌保护器的大小我们建议选择D级的浪涌防雷模块即可，该产品最大通流量20kA， ...",
+      "date": "Feb 24, 2023",
+      "position": 4
+    },
+    {
+      "title": "浪涌保护器（SPD）的组成、分类与配电系统选型安装",
+      "link": "https://developer.cloud.tencent.com/news/4327298",
+      "snippet": "按试验等级和行业用途分类，SPD分为I类、II类和III类。I类用于承受直接雷电流或感应雷电流的场合（建筑物总配电箱）；II类用于雷电流分支场合（分配电箱、 ...",
+      "date": "Jul 26, 2026",
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

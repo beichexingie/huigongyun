@@ -148,7 +148,7 @@ class Handler(SimpleHTTPRequestHandler):
             project = query.get("project", [""])[0]
             cabinet = query.get("cabinet", [""])[0]
             name = query.get("name", [""])[0]
-            allowed = {"01_cabinet_crop.png", "02_multimodal_raw_description.txt", "03_bom_prompt.txt", "03_text_bom_response.txt", "04_text_bom_response.txt", "04_bom.json", "05_bom.json"}
+            allowed = {"01_cabinet_crop.png", "02_multimodal_raw_description.txt", "03_bom_prompt.txt", "03_text_bom_response.txt", "04_text_bom_response.txt", "04_text_bom_request_diagnostics.txt", "04_bom.json", "05_bom.json"}
             if not cabinet or name not in allowed:
                 self.send_json({"error": "无效的柜体文件请求"}, 400)
                 return

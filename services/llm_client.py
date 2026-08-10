@@ -44,6 +44,9 @@ class CompatibleChatClient:
         timeout: int = 90,
         use_system_proxy: bool = False,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        thinking: str | None = None,
+        json_mode: bool = False,
     ) -> None:
         self.api_url = api_url
         self.api_key = api_key
@@ -51,6 +54,9 @@ class CompatibleChatClient:
         self.timeout = timeout
         self.use_system_proxy = use_system_proxy
         self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort or ""
+        self.thinking = thinking or ""
+        self.json_mode = json_mode
 
     def chat(
         self,
@@ -93,6 +99,12 @@ class CompatibleChatClient:
             request_args: dict[str, Any] = {"model": self.model, "messages": messages, "stream": stream}
             if self.max_tokens:
                 request_args["max_tokens"] = self.max_tokens
+            if self.reasoning_effort:
+                request_args["reasoning_effort"] = self.reasoning_effort
+            if self.thinking in {"enabled", "disabled"}:
+                request_args["thinking"] = {"type": self.thinking}
+            if self.json_mode and not stream:
+                request_args["response_format"] = {"type": "json_object"}
             response = client.chat.completions.create(**request_args)
             if stream:
                 chunks: list[str] = []
@@ -108,9 +120,20 @@ class CompatibleChatClient:
                 if not content:
                     raise LlmError("流式模型响应为空")
                 return content
-            content = response.choices[0].message.content
+            message = response.choices[0].message
+            content = message.content
+            if isinstance(content, list):
+                content = "".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                )
             if not isinstance(content, str):
                 raise LlmError("模型响应内容不是文本")
+            if not content.strip():
+                reasoning = getattr(message, "reasoning_content", None)
+                suffix = f"；reasoning_content 长度={len(reasoning)}" if isinstance(reasoning, str) else ""
+                raise LlmError("模型响应内容为空" + suffix)
             return content
         except Exception as exc:
             # SDK errors are converted to the same application-level error as urllib errors.
@@ -122,6 +145,12 @@ class CompatibleChatClient:
         body: dict[str, Any] = {"model": self.model, "messages": messages}
         if self.max_tokens:
             body["max_tokens"] = self.max_tokens
+        if self.reasoning_effort:
+            body["reasoning_effort"] = self.reasoning_effort
+        if self.thinking in {"enabled", "disabled"}:
+            body["thinking"] = {"type": self.thinking}
+        if self.json_mode:
+            body["response_format"] = {"type": "json_object"}
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
             self.api_url,
@@ -166,7 +195,16 @@ class CompatibleChatClient:
         if body is None:
             raise LlmError("模型请求失败: 重试后仍没有得到响应")
         try:
-            return body["choices"][0]["message"]["content"]
+            content = body["choices"][0]["message"]["content"]
+            if isinstance(content, list):
+                content = "".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                )
+            if not isinstance(content, str) or not content.strip():
+                raise LlmError("模型响应内容为空")
+            return content
         except (KeyError, IndexError, TypeError) as exc:
             raise LlmError("模型响应缺少 choices.message.content") from exc
 

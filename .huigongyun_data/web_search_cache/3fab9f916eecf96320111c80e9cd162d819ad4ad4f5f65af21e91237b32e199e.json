@@ -1,0 +1,43 @@
+{
+  "query": "防雷器 保护开关 型号",
+  "cached": false,
+  "fetched_at": "2026-08-10T20:18:13",
+  "organic": [
+    {
+      "title": "1+2类电涌保护",
+      "link": "https://www.phoenixcontact.com/zh-cn/products/surge-protection/surge-protection-for-power-supplies/type-12-surge-protection",
+      "snippet": "防雷电涌保护器，符合1 类/I 级，用于三相电源网络，中性导线与保护接地分开（L1、L2、L3、PE、N）。符合防雷保护等级III和IV的防雷保护等电位连接。用于安装在40 mm汇流条 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "电源防雷器",
+      "link": "https://baike.baidu.com/item/%E7%94%B5%E6%BA%90%E9%98%B2%E9%9B%B7%E5%99%A8/10693479",
+      "snippet": "一级防雷器：一般标称在30KA以上。有开关型和限压型。 二级防雷器：一般标称在15--20KA之间。均为限压 ...",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "浪涌保护器怎么选型？参数大小、规格型号一文详解！",
+      "link": "https://www.ansunspd.com/service/414.html",
+      "snippet": "一、浪涌保护器一级二级三级、B级C级D级、T1级T2级的含义； · 二、浪涌保护器最大持续工作电压Uc的选择； · 三、浪涌保护器通流容量大小（Iimp、In、Imax）的选择； · 四、 ...",
+      "date": null,
+      "position": 3
+    },
+    {
+      "title": "开关型、限压型、复合型浪涌保护器有什么区别？_ZVD中为防 ...",
+      "link": "https://www.zvspd.com/knowledge/1122157.html",
+      "snippet": "在目前防雷行业一般开关型SPD指的是T1试验的浪涌保护器，用于供电系统一级防雷。 限压型SPD浪涌保护器大部分指的是T2试验的浪涌保护器，用于二级防雷 ...",
+      "date": "Jun 2, 2022",
+      "position": 4
+    },
+    {
+      "title": "浪涌保护器型号如何选？一篇解决方案告诉你！",
+      "link": "https://zhuanlan.zhihu.com/p/686322327",
+      "snippet": "称防雷器SPD, 以下型号的浪涌保护器: 10kV系统:选择通流容量≥10kA、最大放电电流≥50kA、残压值≤2.5kV的浪涌保护器。 35",
+      "date": "Mar 11, 2024",
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

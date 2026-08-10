@@ -1,0 +1,43 @@
+{
+  "query": "低压配电柜 防雷器 选型 型号",
+  "cached": false,
+  "fetched_at": "2026-08-10T18:32:40",
+  "organic": [
+    {
+      "title": "低压电源系统- 雷电防护与防雷器选型",
+      "link": "https://download.s21i.co99.net/30603874/0/0/ABUIABA9GAAg3-r0rgYonI3PGw.pdf?f=%E9%9B%B7%E7%94%B5%E9%98%B2%E6%8A%A4%E4%B8%8E%E9%98%B2%E9%9B%B7%E5%99%A8%E9%80%89%E5%9E%8B%EF%BC%8820240110%EF%BC%89.pdf&v=1708997983",
+      "snippet": "标准要求总进线柜一级防雷器Up≤4.0kV,一般选型时选. Up≤2.5kV；后级配电柜二级防雷器Up≤2.5kV,选型时选Up≤1.8kV, 机房等环境末级防雷Up≤1.5kV,选型. 时选Up≤1.2kV ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "浪涌保护器选型标准SPD大小规格型号参数的选择",
+      "link": "https://zhuanlan.zhihu.com/p/551699811",
+      "snippet": "... 配电系统中设备绝缘耐冲击电压额定值分为4类: 一般选型时:总进线柜一级防雷器Up≤2.5kV ,后级配电柜二级防雷器Up≤1.8kV, 机房等环境末级防雷Up≤1.2 ...",
+      "date": "Aug 9, 2022",
+      "position": 2
+    },
+    {
+      "title": "箱式配电柜防雷器和箱式浪涌保护器综合方案",
+      "link": "https://www.dikai.com.cn/?p=30958",
+      "snippet": "箱式（配电柜）防雷器和箱式浪涌保护器是针对电力系统和低压配电系统设计的防雷保护设备，通常集成在一个金属或非金属箱体中，以实现对电力线路的雷电 ...",
+      "date": "Dec 26, 2024",
+      "position": 3
+    },
+    {
+      "title": "浪涌保护器（SPD）的组成、分类与配电系统选型安装",
+      "link": "https://developer.cloud.tencent.com/news/4327298",
+      "snippet": "浪涌保护器(SPD)是低压配电系统防雷与过电压防护的核心装置，通过压敏电阻、气体放电管等元件限制瞬态过电压。SPD分为电压开关型、限压型和组合型三类 ...",
+      "date": "Jul 26, 2026",
+      "position": 4
+    },
+    {
+      "title": "在低压供配电系统中，电源浪涌保护器的选择及安装规范",
+      "link": "http://www.towe.com.cn/index.php?c=show&id=2340",
+      "snippet": "配置要点︰应在任意两个防雷区的交接处设置，然后再考虑同一防雷区中电源线路是否过长以至需在该区中再加一级；并在重要的设备电源端口设置电涌保护器。",
+      "date": "May 12, 2023",
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

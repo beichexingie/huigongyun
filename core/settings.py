@@ -44,7 +44,17 @@ class Settings:
     multimodal_jpeg_quality: int = 88
     multimodal_max_tokens: int = 16384
     text_llm_max_tokens: int = 8192
+    text_llm_reasoning_effort: str = ""
+    text_llm_thinking: str = "enabled"
+    text_llm_json_mode: bool = True
     cabinet_parallel_workers: int = 4
+    serper_api_key: str = ""
+    serper_api_url: str = "https://google.serper.dev/search"
+    serper_num_results: int = 5
+    web_research_max_items: int = 8
+    web_research_cache_days: int = 7
+    web_research_archive_candidates: bool = True
+    web_research_candidate_max_records: int = 3000
 
     @classmethod
     def load(cls, root: Path) -> "Settings":
@@ -76,7 +86,17 @@ class Settings:
             multimodal_jpeg_quality=int(get("MULTIMODAL_JPEG_QUALITY", "88")),
             multimodal_max_tokens=int(get("MULTIMODAL_MAX_TOKENS", "16384")),
             text_llm_max_tokens=int(get("TEXT_LLM_MAX_TOKENS", "8192")),
+            text_llm_reasoning_effort=get("TEXT_LLM_REASONING_EFFORT", "").strip().lower(),
+            text_llm_thinking=get("TEXT_LLM_THINKING", "enabled").strip().lower(),
+            text_llm_json_mode=get("TEXT_LLM_JSON_MODE", "true").lower() in {"1", "true", "yes", "on"},
             cabinet_parallel_workers=int(get("CABINET_PARALLEL_WORKERS", "4")),
+            serper_api_key=get("SERPER_API_KEY", ""),
+            serper_api_url=get("SERPER_API_URL", "https://google.serper.dev/search"),
+            serper_num_results=max(1, min(int(get("SERPER_NUM_RESULTS", "5")), 10)),
+            web_research_max_items=max(0, min(int(get("WEB_RESEARCH_MAX_ITEMS", "8")), 30)),
+            web_research_cache_days=max(0, int(get("WEB_RESEARCH_CACHE_DAYS", "7"))),
+            web_research_archive_candidates=get("WEB_RESEARCH_ARCHIVE_CANDIDATES", "true").lower() in {"1", "true", "yes", "on"},
+            web_research_candidate_max_records=max(100, min(int(get("WEB_RESEARCH_CANDIDATE_MAX_RECORDS", "3000")), 20_000)),
         )
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.report_dir.mkdir(parents=True, exist_ok=True)

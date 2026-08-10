@@ -1,0 +1,43 @@
+{
+  "query": "低压配电柜 防雷器 型号",
+  "cached": false,
+  "fetched_at": "2026-08-10T20:18:02",
+  "organic": [
+    {
+      "title": "低压电源系统- 雷电防护与防雷器选型",
+      "link": "https://download.s21i.co99.net/30603874/0/0/ABUIABA9GAAg3-r0rgYonI3PGw.pdf?f=%E9%9B%B7%E7%94%B5%E9%98%B2%E6%8A%A4%E4%B8%8E%E9%98%B2%E9%9B%B7%E5%99%A8%E9%80%89%E5%9E%8B%EF%BC%8820240110%EF%BC%89.pdf&v=1708997983",
+      "snippet": "标准要求总进线柜一级防雷器Up≤4.0kV,一般选型时选. Up≤2.5kV；后级配电柜二级防雷器Up≤2.5kV,选型时选Up≤1.8kV, 机房等环境末级防雷Up≤1.5kV,选型. 时选Up≤1.2kV ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "箱式配电柜防雷器和箱式浪涌保护器综合方案",
+      "link": "https://m.zcool.com.cn/article/ZMTY0ODIyMA==.html",
+      "snippet": "防雷器和箱式浪涌保护器是针对电力系统和低压配电系统设计的防雷保护设备,通常集成在一个金属或非金属箱体中,以实现对电力线路的雷电浪涌保护。",
+      "date": "Dec 26, 2024",
+      "position": 2
+    },
+    {
+      "title": "电源防雷箱（B型）选型介绍与技术应用",
+      "link": "https://zhuanlan.zhihu.com/p/1979504102040958596",
+      "snippet": "五、地凯防雷电源防雷箱B型行业应用方案. B型电源防雷箱广泛用于：. 各类建筑低压总配电箱/ 进线柜. 工厂车间配电间. 医疗、学校、政府办公建筑. 数据中心 ...",
+      "date": "Dec 3, 2025",
+      "position": 3
+    },
+    {
+      "title": "浪涌保护器（SPD）的组成、分类与配电系统选型安装",
+      "link": "https://developer.cloud.tencent.com/news/4327298",
+      "snippet": "浪涌保护器(SPD)是低压配电系统防雷与过电压防护的核心装置，通过压敏电阻、气体放电管等元件限制瞬态过电压。SPD分为电压开关型、限压型和组合型三类 ...",
+      "date": "Jul 26, 2026",
+      "position": 4
+    },
+    {
+      "title": "一级电源防雷器",
+      "link": "https://baike.baidu.com/item/%E4%B8%80%E7%BA%A7%E7%94%B5%E6%BA%90%E9%98%B2%E9%9B%B7%E5%99%A8/15542546",
+      "snippet": "一级电源防雷器，又称电涌保护器（SPD），是电源防雷系统的首级防护设备，主要用于防御雷电或电力系统瞬时过电压。其安装于电力变压器低压侧、建筑物总配电柜或高压 ...",
+      "date": null,
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

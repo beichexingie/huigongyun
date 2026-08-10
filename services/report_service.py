@@ -10,6 +10,7 @@ from core.models import AnalysisReport, BomItem, DrawingFact
 from core.settings import Settings
 from core.knowledge_base import KnowledgeBase
 from core.project_context import build_project_input_context
+from core.web_research_candidates import WebResearchCandidateStore
 from pipeline.bom_generator import validate_bom
 from pipeline.cabinet_pipeline import CabinetResult, process_cabinets
 from pipeline.cabinet_segmentation import split_cabinet_regions
@@ -19,12 +20,22 @@ from services.ocr_service import run_ocr
 from services.pdf_renderer import PdfRenderer
 from services.quote_service import build_quote
 from services.trace_store import TraceStore
+from services.serper_client import SerperClient
+from services.web_research import WebResearchService
 
 
 class AnalysisService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.renderer = PdfRenderer(settings.data_dir / "drawing_pages", settings.render_dpi)
+        self.serper = SerperClient(
+            settings.serper_api_key,
+            settings.serper_api_url,
+            settings.data_dir / "web_search_cache",
+            timeout=min(settings.request_timeout, 60),
+            num_results=settings.serper_num_results,
+            cache_days=settings.web_research_cache_days,
+        )
 
     def _clients(self) -> tuple[CompatibleChatClient | None, CompatibleChatClient | None]:
         multimodal = CompatibleChatClient(
@@ -42,6 +53,9 @@ class AnalysisService:
             self.settings.request_timeout,
             self.settings.use_system_proxy,
             self.settings.text_llm_max_tokens,
+            self.settings.text_llm_reasoning_effort,
+            self.settings.text_llm_thinking,
+            self.settings.text_llm_json_mode,
         ) if self.settings.text_api_key and self.settings.text_api_url and self.settings.text_model else None
         return multimodal, text
 
@@ -100,6 +114,32 @@ class AnalysisService:
             report.facts.raw_response = "\n\n".join(result.raw_description for result in cabinet_results if result.raw_description)
             report.facts.errors = errors.copy()
             items, knowledge_stats = knowledge_base.apply(items)
+            # Optional network research runs after the authoritative project/
+            # drawing facts and local rules have produced a first BOM. It only
+            # fills missing candidates and prices, and keeps every source
+            # auditable for later human confirmation.
+            research = WebResearchService(
+                self.serper,
+                text,
+                self.settings.web_research_max_items,
+                offline=self.settings.offline_mode,
+            )
+            items, research_trace, research_errors = research.run(items, project_input)
+            report.errors.extend(research_errors)
+            trace.write_json("06_web_research.json", research_trace)
+            candidate_archive = {"enabled": False, "note": "已由 WEB_RESEARCH_ARCHIVE_CANDIDATES 禁用。"}
+            if self.settings.web_research_archive_candidates:
+                try:
+                    candidate_archive = WebResearchCandidateStore(
+                        self.settings.root,
+                        self.settings.web_research_candidate_max_records,
+                    ).archive(project, trace.run_dir.name, research_trace)
+                except (OSError, ValueError, TypeError) as exc:
+                    # Candidate persistence is auxiliary; a locked or
+                    # read-only archive must not discard an otherwise valid BOM.
+                    candidate_archive = {"enabled": False, "error": str(exc)}
+                    report.errors.append(f"网络候选保存失败（不影响 BOM）: {exc}")
+            trace.write_json("07_web_research_candidate_archive.json", candidate_archive)
             # Accessory rules may append items, so push the final list back into
             # the cabinet results before Excel/JSON artifacts are written.
             by_cabinet: dict[str, list] = {}
@@ -142,8 +182,18 @@ class AnalysisService:
                 "multimodal_jpeg_quality": self.settings.multimodal_jpeg_quality,
                 "multimodal_max_tokens": self.settings.multimodal_max_tokens,
                 "text_llm_max_tokens": self.settings.text_llm_max_tokens,
+                "text_llm_reasoning_effort": self.settings.text_llm_reasoning_effort or None,
+                "text_llm_thinking": self.settings.text_llm_thinking,
+                "text_llm_json_mode": self.settings.text_llm_json_mode,
                 "cabinet_parallel_workers": self.settings.cabinet_parallel_workers,
                 "knowledge_base": knowledge_stats,
+                "web_research": {
+                    "enabled": self.serper.enabled,
+                    "max_items": self.settings.web_research_max_items,
+                    "cache_days": self.settings.web_research_cache_days,
+                    "archive_candidates": self.settings.web_research_archive_candidates,
+                    "candidate_archive": candidate_archive,
+                },
                 "project_input_context_chars": len(project_input),
             }
             report.errors.extend(self.configuration_issues())

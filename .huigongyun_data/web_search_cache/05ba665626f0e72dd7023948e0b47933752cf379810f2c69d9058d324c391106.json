@@ -1,0 +1,43 @@
+{
+  "query": "双电源切换装置 ATS 选型 型号",
+  "cached": false,
+  "fetched_at": "2026-08-10T18:32:47",
+  "organic": [
+    {
+      "title": "双电源自动转换开关",
+      "link": "https://new.abb.com/low-voltage/zh/products/switches/automatic-transfer-switches",
+      "snippet": "ABB双电源自动转换开关（ATS，30至4000 A）具有可靠功能和出色特性，在生产车间、码头、机场和数据中心等一系列广泛应用中帮助客户实现安全供电。 ABB为旗下的自动转换 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "电源自动切换开关(ATS)",
+      "link": "https://www.kutai.com.tw/cn/products/automatic-transfer-switch",
+      "snippet": "家用双投型自动电源切换开关(ATS) 2P 125Amp. TCS2P125. TCS2P125. 双投型自动电源切换开关2P 125Amp · 了解更多. 家用双投型自动电源切换开关(ATS) 3P 125Amp. TCS3P125.",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "双电源切换开关",
+      "link": "https://baike.baidu.com/item/%E5%8F%8C%E7%94%B5%E6%BA%90%E5%88%87%E6%8D%A2%E5%BC%80%E5%85%B3/3254501",
+      "snippet": "ATS（Automatic transfer switching equipment），自动转换开关。ATS主要用在紧急供电系统，将负载电路从一个电源自动换接至另一个（备用）电源的开关电器，以确保 ...",
+      "date": null,
+      "position": 3
+    },
+    {
+      "title": "ats双电源自动切换开关工作原理",
+      "link": "https://www.cngeya.com/news_detail/280486.html",
+      "snippet": "使用4P 型CB 级ATS（如固也泰BTB Type），兼具切换与短路保护。原理：当主电源失压时，ATS 在200ms 内切至备用电源（如UPS 或发电机），同时其过载保护 ...",
+      "date": "Jun 23, 2025",
+      "position": 4
+    },
+    {
+      "title": "ATS 解决方案| 自动电源切换HUYU 电力",
+      "link": "https://huyuelectric.com/zh-CN/products/low-voltage-electric/power-distribution/ats/",
+      "snippet": "虎宇电气的双电源自动转换开关旨在快速、安全、精确地切换主电源和备用电源。无论用于工业、商业还是住宅系统，我们的ATS 产品都能在任何情况下确保系统连续性和运行安全。",
+      "date": null,
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

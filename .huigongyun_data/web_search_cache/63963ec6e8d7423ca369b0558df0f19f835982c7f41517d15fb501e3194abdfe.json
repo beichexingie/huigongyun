@@ -1,0 +1,43 @@
+{
+  "query": "ATS 双电源 自动转换开关 选型",
+  "cached": false,
+  "fetched_at": "2026-08-10T20:18:11",
+  "organic": [
+    {
+      "title": "双电源自动转换开关 - ABB",
+      "link": "https://new.abb.com/low-voltage/zh/products/switches/automatic-transfer-switches",
+      "snippet": "ABB双电源自动转换开关(ATS,30至4000 A) 易于使用控制器具有友好型界面. ATS range includes automatic transfer switches from 40 to 125 Amperes (IEC) 选型提示 核心定 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "[PDF] 双电源自动转换开关 - 伊顿",
+      "link": "https://www.eaton.com.cn/content/dam/eaton/products/industrialcontrols-drives-automation-sensors/variable-frequency-drives/china/matsf/eaton-ats-matsf-catalogs-zh-cn.pdf",
+      "snippet": "工作模式选择. 控制器面板上设有工作模式选择旋钮，见右图。 注意： a) 工作模式变更必须在手动状态下进行选择。 b) 当前工作模式与运行 ...",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "自动转换开关(ATS) 的定义、工作原理以及如何选择 - Onccy",
+      "link": "https://onccy.com/zh-CN/automatic-transfer-switch-definition-working-principle-and-choose/",
+      "snippet": "增益级：适用于双电源系统的PC级发电机ATS. 应用：工业设施、数据中心、医院、大型商业建筑. 主要特点安通 自动转换开关. ✓ 高抗短路能力. ONCCY 的ATS ...",
+      "date": "Jul 21, 2025",
+      "position": 3
+    },
+    {
+      "title": "双电源切换开关_百度百科",
+      "link": "https://baike.baidu.com/item/%E5%8F%8C%E7%94%B5%E6%BA%90%E5%88%87%E6%8D%A2%E5%BC%80%E5%85%B3/3254501",
+      "snippet": "开关 ATS(Automatic transfer switching equipment),自动转换开关。ATS主要用在紧急供电系统,将负载电路从一个电源自动换接至另一个(备用)电源的开关电器",
+      "date": null,
+      "position": 4
+    },
+    {
+      "title": "电源自动切换开关(ATS) - kutai",
+      "link": "https://www.kutai.com.tw/cn/products/automatic-transfer-switch",
+      "snippet": "固也泰(Kutai)首创模块化ATS电源自动切换开关，装配及维修极为容易，并符合IEC60947-6-1标准之各项要求。电源切换开关的作用为将负载线路由一电源切换至另一电源的电源 ...",
+      "date": null,
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

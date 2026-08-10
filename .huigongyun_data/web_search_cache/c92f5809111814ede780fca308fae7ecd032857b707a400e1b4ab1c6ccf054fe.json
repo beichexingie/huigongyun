@@ -1,0 +1,43 @@
+{
+  "query": "低压配电柜 双电源切换开关 规格",
+  "cached": false,
+  "fetched_at": "2026-08-10T18:32:49",
+  "organic": [
+    {
+      "title": "双电源自动转换开关",
+      "link": "https://new.abb.com/low-voltage/zh/products/switches/automatic-transfer-switches",
+      "snippet": "ABB双电源自动转换开关（ATS，30至4000 A）具有可靠功能和出色特性，在生产车间、码头、机场和数据中心等一系列广泛应用中帮助客户实现安全供电。",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "ET1-ATC - 中压双电源自动切换开关设备",
+      "link": "https://www.eaton.com.cn/content/dam/eaton/products/medium-voltage-power-distribution-control-systems/medium-voltage-primary-switchgear/et1-atc/eaton-et1-act-catalog-zh-cn.pdf",
+      "snippet": "ET1-ATC包含了12kV 1250A 31.5kA和2500A 40kA规格系列产品，由两. 台电源进线柜(ET1开关柜）和一台控制柜（ATC）组成，采用专用的. 自动投切控制装置监控和管理电源状态， ...",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "电源管理与控制-双电源转换开关",
+      "link": "https://www.schneider-electric.cn/zh/product-subcategory/4260-%E7%94%B5%E6%BA%90%E7%AE%A1%E7%90%86%E4%B8%8E%E6%8E%A7%E5%88%B6%E5%8F%8C%E7%94%B5%E6%BA%90%E8%BD%AC%E6%8D%A2%E5%BC%80%E5%85%B3/",
+      "snippet": "低压配电产品设备断路器及开关电源管理与控制-双电源转换开关・ 自动转换开关32-5000A WTS ・ 采用最新技术提高性能和安全性。免维护、易于安装、用户界面友好、操作方便 ...",
+      "date": null,
+      "position": 3
+    },
+    {
+      "title": "双电源转换开关电器的选择及应用 - 上海民科实业有限公司",
+      "link": "http://www.shmke.com/news/news-6.html",
+      "snippet": "配电箱、柜内CB级自动转换开关电器・ 配电线路采用的上下级保护电器,其动作应具有选择性;各级之间应协调配合・ 转换一般都在低压配电室的母线上集中装设,",
+      "date": "May 12, 2017",
+      "position": 4
+    },
+    {
+      "title": "低压配电柜双电源供电需要注意事项-扬州拓普电气科技有限公司",
+      "link": "http://www.yztpdq.com/articleinfo/detail_5_11_2713.aspx",
+      "snippet": "1、双电源切换开关或者是母联开关柜的断路器是必须的，这是实现双电源切换的基础。 2、上述开关的大小及短路电流值取决于两段负荷大的一段以及计算 ...",
+      "date": "Nov 7, 2011",
+      "position": 5
+    }
+  ],
+  "shopping": []
+}

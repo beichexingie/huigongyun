@@ -205,6 +205,33 @@ def _response_payloads(response: str) -> list[dict[str, Any]]:
     raise LlmError("模型输出 JSON 顶层必须是对象或对象数组")
 
 
+def _request_bom_json(
+    text: CompatibleChatClient,
+    prompt: str,
+) -> tuple[str, list[str]]:
+    """Request BOM JSON and retry once with a compact repair instruction."""
+    errors: list[str] = []
+    try:
+        response = text.chat([{"role": "user", "content": prompt}])
+        if response and response.strip():
+            _response_payloads(response)
+            return response, errors
+        errors.append("首次文本模型响应为空")
+    except LlmError as exc:
+        errors.append(f"首次 BOM JSON 解析失败: {exc}")
+    repair_prompt = (
+        "请重新输出上一个任务的结果。只允许输出一个合法 JSON 对象，"
+        "不要 Markdown、不要解释、不要思考过程。若信息不足，items 使用空数组。"
+        "必须以 { 开始、以 } 结束。原任务如下：\n" + prompt
+    )
+    response = text.chat([{"role": "user", "content": repair_prompt}])
+    if not response or not response.strip():
+        raise LlmError("; ".join(errors + ["重试后模型响应仍为空"]))
+    _response_payloads(response)
+    errors.append("已使用 JSON 修复重试")
+    return response, errors
+
+
 def _process_one(
     crop: CabinetCrop,
     vision: CompatibleChatClient | None,
@@ -238,7 +265,11 @@ def _process_one(
             .replace("{knowledge_base_context}", knowledge_context)
             .replace("{raw_multimodal_description}", raw))
         (cabinet_dir / "03_bom_prompt.txt").write_text(prompt, encoding="utf-8")
-        response = text.chat([{"role": "user", "content": prompt}])
+        response, request_notes = _request_bom_json(text, prompt)
+        if request_notes:
+            (cabinet_dir / "04_text_bom_request_diagnostics.txt").write_text(
+                "；".join(request_notes), encoding="utf-8"
+            )
         (cabinet_dir / "04_text_bom_response.txt").write_text(response, encoding="utf-8")
         payloads = _response_payloads(response)
         results: list[CabinetResult] = []

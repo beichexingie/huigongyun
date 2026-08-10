@@ -1,0 +1,43 @@
+{
+  "query": "浪涌保护器 3P 配电柜 型号",
+  "cached": false,
+  "fetched_at": "2026-08-10T18:32:42",
+  "organic": [
+    {
+      "title": "配电系统-ZVD中为防雷器浪涌保护器品牌厂家",
+      "link": "https://www.zvspd.com/solution/pdxt.html",
+      "snippet": "型号:ACM-80 主要参数: 最大持续工作电压Uc:385VAC ・ 保护水平Up:2.0kV 组合方式 浪涌保护器主要的组合方式有:2P/3P/4P/1P+N/3P+N ・ 选3P组合的浪涌",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "配电柜浪涌保护器的选型-点击查看-易造防雷",
+      "link": "https://www.eyzao168.com/article/740.html%22",
+      "snippet": "... 器的1PN、2P、3P、3PN、4P等全系列电源防雷模块，SPD通过了UL、CSA、TUV、CQC、CE等权威认证，1500+规格型号可选择，满足所有低压设备的电涌防护要求。",
+      "date": "Mar 13, 2024",
+      "position": 2
+    },
+    {
+      "title": "三相配电柜的浪涌保护器选择几P - 知乎专栏",
+      "link": "https://zhuanlan.zhihu.com/p/684517559",
+      "snippet": "推荐使用3P的浪涌保护器,即三相线分别安装一个浪涌保护器,同时在三相线和地线之间安装一个浪涌保护器,实现对三相线和地线的全面保护。",
+      "date": "Feb 29, 2024",
+      "position": 3
+    },
+    {
+      "title": "NU5-I+II电涌保护器-产品概况 - 正泰电器",
+      "link": "https://www.chint.net/products/608",
+      "snippet": "官网为您提供配电电器. NU5-I+II 3P 25kA … 涌保护器符合GB/T 18802.11 标准。适用于交流50Hz,额定电压为单相230V/ 三相400V的配电和控制系统 用于抑制瞬态过电压低于设备 ...",
+      "date": null,
+      "position": 4
+    },
+    {
+      "title": "浪涌保护器（SPD）的组成、分类与配电系统选型安装",
+      "link": "https://developer.cloud.tencent.com/news/4327298",
+      "snippet": "浪涌保护器(SPD)是低压配电系统防雷与过电压防护的核心装置，通过压敏电阻、气体放电管等元件限制瞬态过电压。SPD分为电压开关型、限压型和组合型三类 ...",
+      "date": "Jul 26, 2026",
+      "position": 5
+    }
+  ],
+  "shopping": []
+}
