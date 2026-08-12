@@ -14,3 +14,17 @@ Thumbs.db
 项目A_IDC机房配电
 项目B_学校配电工程
 项目D_中英文设备清单
+
+.huigongyun_data\dwg_conversion
+
+# CAD viewer frontend dependencies and build outputs
+frontend/cad-viewer/node_modules/
+frontend/cad-viewer/**/node_modules/
+frontend/cad-viewer/dist/
+frontend/cad-viewer/**/dist/
+frontend/cad-viewer/lib/
+frontend/cad-viewer/**/lib/
+frontend/cad-viewer/.nx/
+frontend/cad-viewer/**/.nx/
+frontend/cad-viewer/.cache/
+frontend/cad-viewer/**/.cache/

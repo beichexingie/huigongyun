@@ -6,19 +6,28 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 from core.settings import Settings
+from services.cad_region_service import CadRegionError, CadRegionService
+from services.dwg_converter_service import DwgConversionError, DwgConverterService
 from services.report_service import AnalysisService
 
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = Settings.load(ROOT)
 SERVICE = AnalysisService(SETTINGS)
+CAD_REGION_SERVICE = CadRegionService(ROOT)
+DWG_CONVERTER_SERVICE = DwgConverterService(
+    ROOT,
+    executable=SETTINGS.oda_file_converter or None,
+    timeout_seconds=SETTINGS.oda_file_converter_timeout,
+)
+MAX_REQUEST_BYTES = 180 * 1024 * 1024
 
 
 def project_names() -> list[str]:
     return sorted(
         path.name for path in ROOT.iterdir()
         if path.is_dir() and not path.name.startswith(".")
-        and path.name not in {"__pycache__", "core", "legacy", "pipeline", "services", "tools"}
+        and path.name not in {"__pycache__", "core", "frontend", "legacy", "pipeline", "services", "tools"}
     )
 
 
@@ -50,6 +59,9 @@ def run_directory(project: str) -> Path | None:
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         super().end_headers()
 
     def send_json(self, body: dict, status: int = 200) -> None:
@@ -68,6 +80,65 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/cad/drawings/convert":
+            self.handle_dwg_conversion()
+            return
+        if parsed.path != "/api/cad/regions/analyze":
+            self.send_json({"error": "接口不存在"}, 404)
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json({"error": "Content-Length 无效"}, 400)
+            return
+        if content_length <= 0 or content_length > MAX_REQUEST_BYTES:
+            self.send_json({"error": "请求为空或超过 160 MB"}, 413)
+            return
+        if "application/json" not in self.headers.get("Content-Type", ""):
+            self.send_json({"error": "仅支持 application/json"}, 415)
+            return
+        try:
+            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise CadRegionError("请求体必须是 JSON 对象")
+            self.send_json(CAD_REGION_SERVICE.analyze(payload))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self.send_json({"error": f"JSON 请求无效：{exc}"}, 400)
+        except CadRegionError as exc:
+            self.send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self.send_json({"error": f"区域分析失败：{exc}"}, 500)
+
+    def handle_dwg_conversion(self) -> None:
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json({"error": "Content-Length 无效"}, 400)
+            return
+        if content_length <= 0 or content_length > MAX_REQUEST_BYTES:
+            self.send_json({"error": "上传请求为空或超过 160 MB"}, 413)
+            return
+        if "application/json" not in self.headers.get("Content-Type", ""):
+            self.send_json({"error": "仅支持 application/json"}, 415)
+            return
+        try:
+            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise DwgConversionError("请求体必须是 JSON 对象")
+            self.send_json(DWG_CONVERTER_SERVICE.convert_payload(payload))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self.send_json({"error": f"JSON 请求无效：{exc}"}, 400)
+        except DwgConversionError as exc:
+            self.send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self.send_json({"error": f"DWG 转换失败：{exc}"}, 500)
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)

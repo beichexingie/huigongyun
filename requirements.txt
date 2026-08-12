@@ -4,3 +4,4 @@ PyMuPDF>=1.24
 openai>=1.0
 httpx>=0.27
 Pillow>=10.0
+ezdxf>=1.3

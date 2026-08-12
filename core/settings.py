@@ -45,6 +45,8 @@ class Settings:
     multimodal_max_tokens: int = 16384
     text_llm_max_tokens: int = 8192
     cabinet_parallel_workers: int = 4
+    oda_file_converter: str = ""
+    oda_file_converter_timeout: int = 300
 
     @classmethod
     def load(cls, root: Path) -> "Settings":
@@ -77,6 +79,8 @@ class Settings:
             multimodal_max_tokens=int(get("MULTIMODAL_MAX_TOKENS", "16384")),
             text_llm_max_tokens=int(get("TEXT_LLM_MAX_TOKENS", "8192")),
             cabinet_parallel_workers=int(get("CABINET_PARALLEL_WORKERS", "4")),
+            oda_file_converter=get("ODA_FILE_CONVERTER", ""),
+            oda_file_converter_timeout=int(get("ODA_FILE_CONVERTER_TIMEOUT", "300")),
         )
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.report_dir.mkdir(parents=True, exist_ok=True)
