@@ -1,0 +1,29 @@
+{
+  "query": "浪涌保护器 型号 参数",
+  "cached": false,
+  "fetched_at": "2026-08-13T13:57:24",
+  "organic": [
+    {
+      "title": "一文速通：浪涌保护器的等级、参数及选型",
+      "link": "https://zhuanlan.zhihu.com/p/4292580454",
+      "snippet": "浪涌保护器通常根据其耐受能力和安装位置的不同,被划分为T1、T2、T3三个等级。 若不确定一级浪涌保护器的型号参数, 浪涌保护器是较为保险的方法,能确保具 ...",
+      "date": "Oct 31, 2024",
+      "position": 1
+    },
+    {
+      "title": "一级二级三级浪涌保护器参数，全面解析！",
+      "link": "https://www.ansunspd.com/knowledge/1133.html",
+      "snippet": "额定电压（Uc）：通常为220V、380V等。 最大容许过电压（Up）：通常为1.2kV、1.5kV等。 最大放电电流（Imax）：通常为5kA、10kA等。 极限电流耐受能力（ ...",
+      "date": "Jan 17, 2024",
+      "position": 2
+    },
+    {
+      "title": "在低压供配电系统中，电源浪涌保护器的选择及安装规范",
+      "link": "http://www.towe.com.cn/index.php?c=show&id=2340",
+      "snippet": "电源浪涌保护器适用于交流50/60Hz，额定工作电压220V/380V的TT、TN-S、TN-C、IT等供电系统及工厂低压动力和控制系统，对间接雷电和直接雷电影响或其他瞬时 ...",
+      "date": "May 12, 2023",
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

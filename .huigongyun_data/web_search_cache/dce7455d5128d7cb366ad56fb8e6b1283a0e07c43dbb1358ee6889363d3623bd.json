@@ -1,0 +1,29 @@
+{
+  "query": "浪涌保护器 35mm 导轨 防雷器 规格",
+  "cached": false,
+  "fetched_at": "2026-08-12T20:39:42",
+  "organic": [
+    {
+      "title": "浪涌保护器正确接线图380v 以及安装方法",
+      "link": "https://www.techwin.com/news/info_itemid_1143_lcid_6.html",
+      "snippet": "标准导轨安装浪涌保护器一般采用35mm 标准导轨安装。将SPD固定在导轨上,确保设备稳固,防止松动或倾斜。 安装步骤确定放电电流路径:浪涌电流应通过SPD流向 ...",
+      "date": "Dec 31, 2024",
+      "position": 1
+    },
+    {
+      "title": "直流电如何安装浪涌保护器？_ZVD中为防雷 ... - 防雷器",
+      "link": "https://www.zvspd.com/knowledge/0324385.html",
+      "snippet": "直流浪涌保护器最大接入线径≤2.5平方,防雷器最大负载电流为2A,固定方式为35mm标准导轨安装。",
+      "date": "Mar 24, 2022",
+      "position": 2
+    },
+    {
+      "title": "三相电源防雷器",
+      "link": "https://baike.baidu.com/item/%E4%B8%89%E7%9B%B8%E7%94%B5%E6%BA%90%E9%98%B2%E9%9B%B7%E5%99%A8/10037599",
+      "snippet": "防雷器,亦称三相电源防雷箱或防雷模块,是一种用于380V/400V交流配电系统的浪涌保护装置。其核心功能是泄放雷击产生的… 采用模块化设计,支持35mm标准导轨安装,",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

@@ -1,0 +1,29 @@
+{
+  "query": "多功能电表 智能接口 本地显示 掉电保存 型号",
+  "cached": false,
+  "fetched_at": "2026-08-13T17:02:42",
+  "organic": [
+    {
+      "title": "具有rs485控制信号输出的单相远程费控智能电能表",
+      "link": "https://patents.google.com/patent/CN102901851A/zh",
+      "snippet": "(18)RS485控制智能家电或智能插座的断电或上电. RS485通信接口除了能够设置本地参数、抄读电表本身的数据外，还能够输出控制信号，控制智能家电或智能插座的断电或上电。",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "三相费控智能电表",
+      "link": "https://www.fengkeai.com/help/threephase-documentation-3-2.html",
+      "snippet": "电能表具有停电后唤醒显示的功能. 具备自动循环和按键两种显示方式；自动循环显示时间间隔可在5～20s内设置. 具备上电全显功能，电能表在上电后1秒内液晶满屏显示，LED灯 ...",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "智能型电力仪表",
+      "link": "https://baike.baidu.com/item/%E6%99%BA%E8%83%BD%E5%9E%8B%E7%94%B5%E5%8A%9B%E4%BB%AA%E8%A1%A8/1645510",
+      "snippet": "智能电表通过远程或本地读取电表读数, 实现用电监控、功率检测、人员判断及掉电数据保存。该设计可独立运行,自动识别",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

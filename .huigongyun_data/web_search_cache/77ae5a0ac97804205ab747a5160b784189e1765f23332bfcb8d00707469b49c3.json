@@ -1,0 +1,29 @@
+{
+  "query": "浪涌保护器 选型 参数",
+  "cached": false,
+  "fetched_at": "2026-08-12T18:44:14",
+  "organic": [
+    {
+      "title": "浪涌保护器怎么选型？参数大小、规格型号一文详解！",
+      "link": "https://www.ansunspd.com/service/414.html",
+      "snippet": "在国内常规的单相220/230V三相380/400V系统中建议选择Uc275V~385V的产品。其他一些特殊应用场景比如480VAC，690VAC等系统需要配置其他电压产品。",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "一文速通：浪涌保护器的等级、参数及选型",
+      "link": "https://zhuanlan.zhihu.com/p/4292580454",
+      "snippet": "在进行浪涌保护器选型之前，需要知道以下几个关键参数，才能做出适当的选择，让SPD适配于其所用的场景。 1. 最大持续工作电压（Uc）‌：要高于被保护系统的 ...",
+      "date": "Oct 31, 2024",
+      "position": 2
+    },
+    {
+      "title": "浪涌保护器参数解析以及选型 - 电源防雷箱",
+      "link": "https://www.chtaike.com.cn/article/123.html",
+      "snippet": "第三级一般为单相电源浪涌保护器,第三级选用T3试验参数的产品,最大通流容量(Imax)20kA, 标称通流容量(In)10kA,最大持续工作电压275VAC, 保护水平Up:1.3kV。",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

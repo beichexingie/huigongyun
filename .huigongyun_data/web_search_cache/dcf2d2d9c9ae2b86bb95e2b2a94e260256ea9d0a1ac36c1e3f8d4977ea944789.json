@@ -1,0 +1,29 @@
+{
+  "query": "多功能电表 智能接口 本地显示 掉电保存",
+  "cached": false,
+  "fetched_at": "2026-08-12T18:44:15",
+  "organic": [
+    {
+      "title": "基于双芯智能电表的掉电数据保存方法和装置",
+      "link": "https://patents.google.com/patent/CN112667643A/zh",
+      "snippet": "相较于传统电表的掉电处理方式，本方案通过在双芯智能电表中设置电量存储设备，以及将各个组件及基础应用的数据根据优先级生成数据存储队列，根据优先级对数据存储队列中的 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "三相费控智能电表",
+      "link": "https://www.fengkeai.com/help/threephase-documentation-3-2.html",
+      "snippet": "记录各相失流的总次数・ 且保存时间不小于180天; 记录掉电的总次数・ 电能表具有停电后唤醒显示的功能具备自动循环和按键两种显示方式;自动循环显示时间间隔",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "智能电表厂家-永泰隆",
+      "link": "https://www.ytl-ami.com/news/quarterly-publication/zndbzcjs.html",
+      "snippet": "多功能电表… 表发生掉电情况时, 保证电能表在低功耗模式下正常工作,时间准确、用电记录安全保存。 可以通过通信单元进行数据的获取。",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

@@ -1,0 +1,29 @@
+{
+  "query": "低压配电柜 防雷器 选型 品牌 型号",
+  "cached": false,
+  "fetched_at": "2026-08-12T20:39:40",
+  "organic": [
+    {
+      "title": "浪涌保护器参数解析以及选型 - 电源防雷箱",
+      "link": "https://www.chtaike.com.cn/article/123.html",
+      "snippet": "第二级浪涌保护器选用T2试验(8/20μs测试波形)参数的产品。 我们建议配电柜主开关100A以下选40kA系列浪涌保护器（Uc:385V、In:20kA、Imax:40kA、 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "配电系统-ZVD中为防雷器浪涌保护器品牌厂家",
+      "link": "https://www.zvspd.com/solution/pdxt.html",
+      "snippet": "如果环境较为恶劣，想提高防雷等级，可以选择标称放电电流In:40kA、最大放电电流Imax:80kA的产品。 也可参考主开关容量进行选型，比如配电柜主开关100A以下可选ACM-40 ...",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "低压电源系统- 雷电防护与防雷器选型",
+      "link": "https://download.s21i.co99.net/30603874/0/0/ABUIABA9GAAg3-r0rgYonI3PGw.pdf?f=%E9%9B%B7%E7%94%B5%E9%98%B2%E6%8A%A4%E4%B8%8E%E9%98%B2%E9%9B%B7%E5%99%A8%E9%80%89%E5%9E%8B%EF%BC%8820240110%EF%BC%89.pdf&v=1708997983",
+      "snippet": "标准要求总进线柜一级防雷器Up≤4.0kV,一般选型时选. Up≤2.5kV；后级配电柜二级防雷器Up≤2.5kV,选型时选Up≤1.8kV, 机房等环境末级防雷Up≤1.5kV,选型. 时选Up≤1.2kV ...",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

@@ -21,6 +21,51 @@ HEADER_FILL = PatternFill("solid", fgColor="D9EAF7")
 THIN_BORDER = Border(bottom=Side(style="thin", color="B7C9D6"))
 
 
+def _display_brand(value: str | None) -> str:
+    text = str(value or "").strip()
+    if not text or any(token in text for token in (
+        "国产通用件", "成套柜厂家", "柜体厂家自制", "预算默认厂商",
+        "默认厂商", "预算厂商", "通用厂商", "未确定", "未指定", "候选",
+    )):
+        return "施耐德电气"
+    # Keep the Excel display sane even when a legacy report stored model text
+    # in the brand column.
+    for model_token in (
+        "PrismaSeT P", "Linergy BS", "Linergy N", "Linergy PE",
+        "NSX160F", "NSX160N Mic2.2", "NSX250N Mic2.2",
+        "NSX100F", "NSX100N Mic2.2", "ATMT25 H1",
+        "PM5350", "PM2100", "UK5N", "BVR",
+    ):
+        if model_token.casefold() in text.casefold():
+            if "菲尼克斯" in text or model_token.casefold() in {"uk5n"}:
+                return "菲尼克斯电气"
+            if "远东" in text or model_token.casefold() == "bvr":
+                return "远东电缆"
+            if model_token.casefold() in {"watsgb-160/4p"}:
+                return "施耐德万高"
+            return "施耐德电气"
+    return text
+
+
+def _display_specification(value: str | None, material_name: str = "") -> str:
+    text = str(value or "").strip()
+    if not text or any(token in text for token in (
+        "未确定", "未指定", "候选", "国产通用件", "成套柜厂家",
+        "柜体厂家自制", "预算默认厂商", "默认厂商", "预算厂商", "通用厂商",
+    )):
+        name = str(material_name or "")
+        if any(token in name for token in ("柜体", "配电屏", "配电柜", "机架", "机柜")):
+            return "PrismaSeT P金属框架成套柜体（按图纸尺寸定制）"
+        if any(token in name for token in ("母排", "母线", "铜排")):
+            return "Linergy BS T2紫铜母排系统（截面按额定电流核定）"
+        if any(token in name for token in ("端子", "端板", "线号", "标签", "标记")):
+            return "UK5N接线端子及标记条（规格按导线核定）"
+        if any(token in name for token in ("导线", "电缆", "接地连接", "编织带")):
+            return "BVR-450/750V铜芯软线及接地连接件（截面按回路核定）"
+        return "PrismaSeT P柜内通用附件（规格按图纸和规范核定）"
+    return text
+
+
 def _safe_sheet_name(value: str, existing: set[str]) -> str:
     base = "".join("_" if char in r'[]:*?/\\' else char for char in value).strip() or "未命名柜体"
     base = base[:31]
@@ -40,10 +85,10 @@ def _append_bom_rows(sheet, cabinet_name: str, cabinet_no: str, items: list[BomI
             cabinet_name,
             item.cabinet_no or cabinet_no,
             item.material_name,
-            item.specification,
+            _display_specification(item.specification, item.material_name),
             item.unit,
             item.quantity,
-            item.brand,
+            _display_brand(item.brand),
             item.source_type,
             item.selection_source,
             item.product_id,
@@ -143,7 +188,7 @@ def _add_quote_sheet(workbook: Workbook, quote: dict | None) -> None:
         cell.border = THIN_BORDER
     for line in quote.get("lines", []):
         sheet.append([
-            line.get("cabinet_no"), line.get("material_name"), line.get("specification"), line.get("brand"),
+            line.get("cabinet_no"), line.get("material_name"), _display_specification(line.get("specification"), line.get("material_name")), _display_brand(line.get("brand")),
             line.get("unit"), line.get("quantity"), line.get("unit_price"), line.get("amount"),
             line.get("price_type"), line.get("price_source"), "是" if line.get("needs_confirmation") else "否",
         ])
@@ -170,7 +215,71 @@ def _add_quote_sheet(workbook: Workbook, quote: dict | None) -> None:
     sheet.auto_filter.ref = f"A3:{get_column_letter(len(headers))}{max(3, total_row - 2)}"
 
 
-def export_project_bom(project: str, results: list[CabinetResult], output_path: Path, quote: dict | None = None) -> Path:
+def _add_cabinet_summary_sheet(
+    workbook: Workbook,
+    results: list[CabinetResult],
+    project_input_context: str = "",
+) -> None:
+    """Show physical cabinet/region counts and their evidence source."""
+    sheet = workbook.create_sheet("柜体汇总")
+    headers = ["柜体类别", "数量", "数量来源", "采购范围", "图纸/输入依据", "说明"]
+    sheet.merge_cells("A1:F1")
+    sheet["A1"] = "项目柜体/区域汇总（不从参考报价倒推数量）"
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet.append([])
+    sheet.append(headers)
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+
+    explicit = {}
+    for line in (project_input_context or "").splitlines():
+        import re
+        match = re.search(r"([^|：:\r\n]{1,24}?(?:柜|屏|箱))\s*[×xX*]\s*(\d+(?:\.\d+)?)", line)
+        if match:
+            explicit[match.group(1).strip()] = float(match.group(2))
+
+    grouped: dict[str, list[CabinetResult]] = {}
+    for result in results:
+        name = result.cabinet_name or result.cabinet_no
+        base = name.replace("（A/B路）", "").strip()
+        grouped.setdefault(base, []).append(result)
+    for name, group in sorted(grouped.items()):
+        qty = explicit.get(name)
+        source = "项目输入" if qty is not None else "图纸区域计数"
+        if qty is None:
+            qty = float(len(group))
+        scopes = {item.procurement_scope for result in group for item in (result.bom or [])}
+        scope = "改造" if scopes and scopes <= {"replacement", "addition"} else "新购/成套"
+        evidence = "；".join(
+            f"{item.cabinet_no}:{(item.raw_description or '')[:100]}"
+            for item in group
+        )
+        note = (
+            "数量来自当前图纸识别到的物理区域；参考报价中的其他工程数量未作为输入。"
+            if source == "图纸区域计数"
+            else "数量来自项目输入附件，优先于图纸区域计数。"
+        )
+        sheet.append([name, qty, source, scope, evidence, note])
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    for index, width in enumerate([24, 12, 16, 16, 80, 44], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:F{max(sheet.max_row, 3)}"
+
+
+def export_project_bom(
+    project: str,
+    results: list[CabinetResult],
+    output_path: Path,
+    quote: dict | None = None,
+    project_input_context: str = "",
+) -> Path:
     workbook = Workbook()
     overview = workbook.active
     overview.title = "项目汇总"
@@ -186,6 +295,7 @@ def export_project_bom(project: str, results: list[CabinetResult], output_path: 
         _style_bom_sheet(sheet, f"柜体 BOM - {name}（{result.cabinet_no}）")
         _append_bom_rows(sheet, name, result.cabinet_no, items)
     _add_summary_sheet(workbook, all_items)
+    _add_cabinet_summary_sheet(workbook, results, project_input_context)
     _add_quote_sheet(workbook, quote)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output_path)

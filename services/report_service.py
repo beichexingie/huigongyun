@@ -22,6 +22,7 @@ from services.quote_service import build_quote
 from services.trace_store import TraceStore
 from services.serper_client import SerperClient
 from services.web_research import WebResearchService
+from services.model_selection import select_missing_models
 
 
 class AnalysisService:
@@ -85,6 +86,7 @@ class AnalysisService:
             })
             project_input = build_project_input_context(pdf_path.parent.parent)
             trace.write_text("00_project_input_context.txt", project_input)
+            report.artifacts["project_input_context"] = project_input
             knowledge_base = KnowledgeBase(self.settings.root)
             pages = self.renderer.render(pdf_path, project)
             report.rendered_pages = [str(path) for path in pages]
@@ -127,6 +129,32 @@ class AnalysisService:
             items, research_trace, research_errors = research.run(items, project_input)
             report.errors.extend(research_errors)
             trace.write_json("06_web_research.json", research_trace)
+            # The network step is evidence gathering.  A separate text-model
+            # selection step must turn a missing brand/model into one
+            # quoteable default instead of leaving a multi-brand "candidate".
+            items, selection_errors, selection_trace = select_missing_models(
+                items,
+                text,
+                knowledge_base,
+                project_input,
+                offline=self.settings.offline_mode,
+            )
+            report.errors.extend(selection_errors)
+            trace.write_json("06b_model_selection.json", selection_trace)
+            # Final low-confidence brand family fallback runs only after web
+            # research, preserving the required priority: input/drawing >
+            # network/model evidence > local category default.
+            items, brand_stats = knowledge_base.apply_category_brand_defaults(items)
+            knowledge_stats.update(brand_stats)
+            # Turn the selected family into one concrete, quoteable default
+            # where the model/network still did not provide a usable model.
+            # This never overwrites input/drawing/model values.
+            items, component_defaults = knowledge_base.apply_deterministic_component_defaults(items)
+            knowledge_stats.update(component_defaults)
+            items, quoteable_defaults = knowledge_base.apply_quoteable_defaults(items)
+            knowledge_stats.update(quoteable_defaults)
+            items, normalized_fields = knowledge_base.normalize_brand_model_fields(items)
+            knowledge_stats.update(normalized_fields)
             candidate_archive = {"enabled": False, "note": "已由 WEB_RESEARCH_ARCHIVE_CANDIDATES 禁用。"}
             if self.settings.web_research_archive_candidates:
                 try:
@@ -171,7 +199,13 @@ class AnalysisService:
             report.errors.extend(errors)
             report.issues = validate_bom(items)
             report.status = "completed" if items else "needs_model"
-            excel_path = export_project_bom(project, cabinet_results, trace.run_dir / "项目BOM.xlsx", quote=quote)
+            excel_path = export_project_bom(
+                project,
+                cabinet_results,
+                trace.run_dir / "项目BOM.xlsx",
+                quote=quote,
+                project_input_context=project_input,
+            )
             report.artifacts["files"]["项目BOM.xlsx"] = str(excel_path)
             report.model_info = {
                 "offline_mode": self.settings.offline_mode,
@@ -246,7 +280,91 @@ class AnalysisService:
         target = self.settings.report_dir / f"{project}.json"
         if not target.exists():
             return {"error": "尚未生成分析报告"}
-        return json.loads(target.read_text(encoding="utf-8"))
+        report = json.loads(target.read_text(encoding="utf-8"))
+        return self._normalize_saved_report(report, target)
+
+    def _normalize_saved_report(self, report: dict, target: Path | None = None) -> dict:
+        """Repair legacy placeholder brands/models when a report is loaded.
+
+        Older runs were generated before the strict brand/model normalization
+        pass.  Keep the report usable without spending another multimodal
+        request: normalize BOM rows, quote lines, CSV and Excel in place.
+        """
+        if not isinstance(report, dict) or not isinstance(report.get("bom"), list):
+            return report
+        items: list[BomItem] = []
+        for raw in report.get("bom", []):
+            if not isinstance(raw, dict) or not raw.get("material_name"):
+                continue
+            items.append(BomItem(
+                item_id=str(raw.get("item_id") or ""),
+                cabinet_no=str(raw.get("cabinet_no") or "待识别"),
+                material_name=str(raw.get("material_name") or ""),
+                specification=raw.get("specification"),
+                unit=str(raw.get("unit") or "项"),
+                quantity=raw.get("quantity"),
+                brand=raw.get("brand"),
+                source_type=str(raw.get("source_type") or "rule_inferred"),
+                evidence=str(raw.get("evidence") or ""),
+                confidence=float(raw.get("confidence", 0) or 0),
+                needs_confirmation=bool(raw.get("needs_confirmation", True)),
+                selection_source=str(raw.get("selection_source") or "model"),
+                product_id=raw.get("product_id"),
+                unit_price=raw.get("unit_price"),
+                amount=raw.get("amount"),
+                price_type=raw.get("price_type"),
+                price_source=raw.get("price_source"),
+                price_confidence=raw.get("price_confidence"),
+                price_observed_at=raw.get("price_observed_at"),
+                procurement_scope=str(raw.get("procurement_scope") or "new_purchase"),
+            ))
+        if not items:
+            return report
+        knowledge_base = KnowledgeBase(self.settings.root)
+        items, stats = knowledge_base.apply_quoteable_defaults(items)
+        items, normalized_stats = knowledge_base.normalize_brand_model_fields(items)
+        stats.update(normalized_stats)
+        changed = False
+        by_id = {item.item_id: item for item in items}
+        for raw in report.get("bom", []):
+            item = by_id.get(str(raw.get("item_id") or "")) if isinstance(raw, dict) else None
+            if not item:
+                continue
+            for key in ("brand", "specification", "evidence", "needs_confirmation", "selection_source"):
+                value = getattr(item, key)
+                if raw.get(key) != value:
+                    raw[key] = value
+                    changed = True
+        lines = report.get("quote", {}).get("lines", []) if isinstance(report.get("quote"), dict) else []
+        for line in lines:
+            item = by_id.get(str(line.get("item_id") or "")) if isinstance(line, dict) else None
+            if not item:
+                continue
+            for key in ("brand", "specification"):
+                value = getattr(item, key)
+                if line.get(key) != value:
+                    line[key] = value
+                    changed = True
+        # ``summary`` is denormalized in saved reports.  Rebuild it after
+        # cleaning the BOM so legacy placeholders cannot remain visible in
+        # the summary sheet/API response.
+        rebuilt_summary = self._summary(items)
+        if report.get("summary") != rebuilt_summary:
+            report["summary"] = rebuilt_summary
+            changed = True
+        if not changed:
+            return report
+        model_info = report.setdefault("model_info", {})
+        kb_stats = model_info.setdefault("knowledge_base", {})
+        kb_stats.update(stats)
+        target = target or (self.settings.report_dir / f"{report.get('project') or '报告'}.json")
+        target.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._save_csv_payload(report)
+        try:
+            self._export_requoted_excel(report)
+        except Exception as exc:
+            report.setdefault("errors", []).append(f"历史报告字段已修复，但 Excel 自动重建失败: {exc}")
+        return report
 
     def requote(self, project: str, payload: dict) -> dict:
         """Apply batch human price/discount/extra-cost overrides to a report.
@@ -375,6 +493,7 @@ class AnalysisService:
                 price_source=raw.get("price_source"),
                 price_confidence=raw.get("price_confidence"),
                 price_observed_at=raw.get("price_observed_at"),
+                procurement_scope=str(raw.get("procurement_scope") or "new_purchase"),
             )
             rows_by_cabinet.setdefault(item.cabinet_no, []).append(item)
         if not rows_by_cabinet:
@@ -389,7 +508,13 @@ class AnalysisService:
         except (ValueError, OSError):
             run_dir = self.settings.report_dir
         target = run_dir / "项目BOM.xlsx"
-        return export_project_bom(str(report.get("project") or "项目"), results, target, quote=report.get("quote"))
+        return export_project_bom(
+            str(report.get("project") or "项目"),
+            results,
+            target,
+            quote=report.get("quote"),
+            project_input_context=str(report.get("artifacts", {}).get("project_input_context") or ""),
+        )
 
     @staticmethod
     def _summary(items):

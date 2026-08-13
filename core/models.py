@@ -64,6 +64,10 @@ class BomItem:
     price_source: Optional[str] = None
     price_confidence: Optional[float] = None
     price_observed_at: Optional[str] = None
+    # Procurement scope inferred from explicit project/drawing wording.  This
+    # prevents a retrofit drawing from being expanded into a complete new
+    # cabinet quotation.
+    procurement_scope: str = "new_purchase"
 
 
 @dataclass

@@ -1,0 +1,29 @@
+{
+  "query": "低压配电柜 防雷器 规格型号",
+  "cached": false,
+  "fetched_at": "2026-08-12T18:44:12",
+  "organic": [
+    {
+      "title": "在低压供配电系统中，电源浪涌保护器的选择及安装规范",
+      "link": "http://www.towe.com.cn/index.php?c=show&id=2340",
+      "snippet": "配置依据：浪涌保护器（SPD）安装的主要参考标准有：《建筑物防雷设计规范》GB50057-2010、《建筑物电子信息系统防雷技术规范》GB50343-2012、《电子 ...",
+      "date": "May 12, 2023",
+      "position": 1
+    },
+    {
+      "title": "浪涌保护器选型标准SPD大小规格型号参数的选择",
+      "link": "https://zhuanlan.zhihu.com/p/551699811",
+      "snippet": "... 配电系统中设备绝缘耐冲击电压额定值分为4类: 一般选型时:总进线柜一级防雷器Up≤2.5kV ,后级配电柜二级防雷器Up≤1.8kV, 机房等环境末级防雷Up≤1.2 ...",
+      "date": "Aug 9, 2022",
+      "position": 2
+    },
+    {
+      "title": "低压电源系统- 雷电防护与防雷器选型",
+      "link": "https://download.s21i.co99.net/30603874/0/0/ABUIABA9GAAg3-r0rgYonI3PGw.pdf?f=%E9%9B%B7%E7%94%B5%E9%98%B2%E6%8A%A4%E4%B8%8E%E9%98%B2%E9%9B%B7%E5%99%A8%E9%80%89%E5%9E%8B%EF%BC%8820240110%EF%BC%89.pdf&v=1708997983",
+      "snippet": "标准要求总进线柜一级防雷器Up≤4.0kV,一般选型时选. Up≤2.5kV；后级配电柜二级防雷器Up≤2.5kV,选型时选Up≤1.8kV, 机房等环境末级防雷Up≤1.5kV,选型. 时选Up≤1.2kV ...",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

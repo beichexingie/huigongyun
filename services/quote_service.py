@@ -44,6 +44,8 @@ def _as_price(value: Any) -> float | None:
 # price table, or the text model cannot return a usable price.  A human quote
 # always takes precedence and the resulting rows remain marked for review.
 _BUDGET_DEFAULTS: tuple[tuple[tuple[str, ...], float, str], ...] = (
+    (("blokset", "blokset", "prisma", "mcc柜", "mcc柜体"), 12000.0, "成套柜体暂估"),
+    (("电容柜", "补偿柜", "有源滤波柜", "svg柜"), 18000.0, "电能质量柜体暂估"),
     (("柜体", "配电柜", "配电箱", "机柜"), 4500.0, "柜体/结构件暂估"),
     (("框架断路器", "acb"), 18000.0, "框架断路器暂估"),
     (("双电源", "ats", "wts", "atmt"), 6500.0, "双电源切换装置暂估"),
@@ -52,6 +54,9 @@ _BUDGET_DEFAULTS: tuple[tuple[tuple[str, ...], float, str], ...] = (
     (("浪涌", "防雷", "spd", "iprf"), 850.0, "浪涌保护器暂估"),
     (("电流互感器", "ct"), 180.0, "电流互感器暂估"),
     (("电表", "多功能表", "仪表", "pm"), 950.0, "仪表暂估"),
+    (("变频器", "vfd", "atv630", "atv930"), 8000.0, "变频器暂估"),
+    (("软起动器", "soft starter", "ats480"), 5000.0, "软起动器暂估"),
+    (("电容器", "电抗器", "svg", "有源滤波", "apf"), 3500.0, "电能质量元件暂估"),
     (("接触器", "继电器", "控制器", "按钮", "指示灯"), 180.0, "控制元件暂估"),
     (("端子", "端板", "标记", "线号"), 80.0, "端子及标识暂估"),
     (("母排", "铜排", "零线排", "地线排", "接地排"), 600.0, "母排/接地排暂估"),
@@ -87,11 +92,14 @@ def _complete_budget_fields(items: list[BomItem]) -> int:
     for item in items:
         changes: list[str] = []
         if not item.specification:
-            item.specification = "未指定型号（预算暂定）"
-            changes.append("规格型号暂按未指定型号")
-        if not item.brand:
-            item.brand = "未指定品牌（预算暂按通用）"
-            changes.append("品牌暂按通用")
+            item.specification = "通用成套辅材，规格按图纸和规范核定"
+            changes.append("规格型号采用通用预算默认")
+        if not item.brand or any(token in str(item.brand) for token in (
+            "国产通用件", "成套柜厂家", "柜体厂家自制", "预算默认厂商",
+            "默认厂商", "预算厂商", "通用厂商",
+        )):
+            item.brand = "施耐德电气"
+            changes.append("品牌采用施耐德电气预算选型")
         if not isinstance(item.quantity, (int, float)) or float(item.quantity) < 0:
             item.quantity = 1.0
             changes.append("数量暂按1项")
@@ -166,6 +174,9 @@ def build_quote(
     Manual/local public observations are never overwritten.  Model values are a
     last-resort budget estimate and do not pretend to be a supplier quotation.
     """
+    # Reports created by older versions may contain category placeholders or
+    # mixed brand/model fields. Normalize them before price matching/export.
+    items, _ = knowledge_base.normalize_brand_model_fields(items)
     direct_prices = 0
     for item in items:
         known = knowledge_base.price_for_item(item)

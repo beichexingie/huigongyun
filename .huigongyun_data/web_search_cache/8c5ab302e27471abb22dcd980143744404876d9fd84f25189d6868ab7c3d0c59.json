@@ -1,0 +1,29 @@
+{
+  "query": "施耐德 NSX250 Mic2.2 脱扣器 250A 规格",
+  "cached": false,
+  "fetched_at": "2026-08-12T20:39:39",
+  "organic": [
+    {
+      "title": "Circuit breaker, ComPacT NSX250 36kA Mic2.2 250A 3P3D",
+      "link": "https://www.schneider-electric.cn/zh/product/LV4317708/circuit-breaker-compact-nsx250-36ka-mic2-2-250a-3p3d/",
+      "snippet": "适用符合IEC 60947-2. 使用类别, AC类. 额定电流[In], 250 A 在…上40 °C. 额定工作电压[Ue], 690 V AC 50/60 Hz. 脱扣器名称, MicroLogic 2.2. Trip unit type, 电子式. 脱 ...",
+      "date": null,
+      "position": 1
+    },
+    {
+      "title": "脱扣单元MicroLogic 2.2, ComPacT NSX 250 断路器, 电子, ...",
+      "link": "https://www.schneider-electric.cn/zh/product/C2532D250/%E8%84%B1%E6%89%A3%E5%8D%95%E5%85%83-micrologic-2-2-compact-nsx-250-%E6%96%AD%E8%B7%AF%E5%99%A8-%E7%94%B5%E5%AD%90-250a-3p3d/",
+      "snippet": "脱扣单元MicroLogic 2.2, ComPacT NSX 250 断路器, 电子, 250A, 3P3D. 施耐德电气研修… 3P 4P 额定电流[In]: 160 A 200 A 220 A 250 A 脱扣器名称: MA MicroLogic 2.2 ...",
+      "date": null,
+      "position": 2
+    },
+    {
+      "title": "[Q&A]NSX系列断路器电子式脱扣单元MIC2.2和 ...",
+      "link": "https://www.schneider-electric.cn/zh/faqs/FA417554/",
+      "snippet": "NSX系列断路器电子式脱扣单元MIC2.2和MIC2.3的区别是什么？",
+      "date": null,
+      "position": 3
+    }
+  ],
+  "shopping": []
+}

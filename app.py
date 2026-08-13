@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -12,6 +14,20 @@ from services.report_service import AnalysisService
 ROOT = Path(__file__).resolve().parent
 SETTINGS = Settings.load(ROOT)
 SERVICE = AnalysisService(SETTINGS)
+
+
+class AppServer(ThreadingHTTPServer):
+    """Small local server tuned for browsers and long-running analyses."""
+
+    # Browser pre-connect sockets must not prevent the process from exiting,
+    # and a handful of idle sockets must not fill the default accept queue.
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        print(f"处理请求失败（{client_address}）", file=sys.stderr, flush=True)
+        super().handle_error(request, client_address)
 
 
 def project_names() -> list[str]:
@@ -48,6 +64,12 @@ def run_directory(project: str) -> Path | None:
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def setup(self) -> None:
+        super().setup()
+        # Chromium may open sockets before sending an HTTP request.  Do not
+        # leave such connections occupying worker threads forever.
+        self.connection.settimeout(30)
+
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
@@ -196,6 +218,35 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
 
+def main() -> int:
+    host = os.getenv("HUIGONGYUN_HOST", "127.0.0.1")
+    try:
+        port = int(os.getenv("HUIGONGYUN_PORT", "8765"))
+    except ValueError:
+        print("启动失败：HUIGONGYUN_PORT 必须是整数。", file=sys.stderr, flush=True)
+        return 2
+
+    try:
+        server = AppServer((host, port), Handler)
+    except OSError as exc:
+        reason = "端口已被其他进程占用" if exc.errno in {48, 98, 10048} else str(exc)
+        print(
+            f"启动失败：无法监听 http://{host}:{port}（{reason}）。\n"
+            "请先关闭旧服务，再重新运行 python app.py。",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+
+    print(f"慧工云 BOM 服务已启动: http://{host}:{port}", flush=True)
+    try:
+        server.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        print("\n慧工云 BOM 服务已停止。", flush=True)
+    finally:
+        server.server_close()
+    return 0
+
+
 if __name__ == "__main__":
-    print("慧工云 BOM 服务启动: http://127.0.0.1:8765")
-    ThreadingHTTPServer(("127.0.0.1", 8765), Handler).serve_forever()
+    raise SystemExit(main())

@@ -1,0 +1,29 @@
+{
+  "query": "配电箱 浪涌保护器 型号 参数",
+  "cached": false,
+  "fetched_at": "2026-08-13T17:02:40",
+  "organic": [
+    {
+      "title": "一文速通：浪涌保护器的等级、参数及选型 - 知乎专栏",
+      "link": "https://zhuanlan.zhihu.com/p/4292580454",
+      "snippet": "当浪涌保护器需要装配在总配电箱LPZ0-LPZ1边界时,根据建筑物的雷电防护等级选择相应等级和参数的SPD。若不确定一级浪涌保护器的型号参数",
+      "date": "Oct 31, 2024",
+      "position": 1
+    },
+    {
+      "title": "在低压供配电系统中，电源浪涌保护器的选择及安装规范",
+      "link": "http://www.towe.com.cn/index.php?c=show&id=2340",
+      "snippet": "电源浪涌保护器适用于交流50/60Hz，额定工作电压220V/380V的TT、TN-S、TN-C、IT等供电系统及工厂低压动力和控制系统，对间接雷电和直接雷电影响或其他瞬时 ...",
+      "date": "May 12, 2023",
+      "position": 2
+    },
+    {
+      "title": "浪涌保护器（SPD）的组成、分类与配电系统选型安装",
+      "link": "https://developer.cloud.tencent.com/news/4327298",
+      "snippet": "浪涌保护器(SPD)是低压配电系统防雷与过电压防护的核心装置，通过压敏电阻、气体放电管等元件限制瞬态过电压。SPD分为电压开关型、限压型和组合型三类 ...",
+      "date": "Jul 26, 2026",
+      "position": 3
+    }
+  ],
+  "shopping": []
+}
