@@ -6,42 +6,449 @@
 <style>
   :root { --ink:#17324d; --blue:#0a728c; --paper:#fbfaf5; --line:#dce5e7; --warn:#9a5d00; --danger:#9f2721; }
   * { box-sizing:border-box; }
-  body { margin:0; color:var(--ink); background:linear-gradient(120deg,#edf5f2,#fbfaf5 48%,#edf2f7); font:15px/1.55 Georgia,"Noto Serif SC","Songti SC",serif; }
+  body { margin:0; color:var(--ink); background:linear-gradient(120deg,#edf5f2,#fbfaf5 48%,#edf2f7); font:15px/1.55 "Microsoft YaHei","Segoe UI",Arial,sans-serif; font-variant-numeric:tabular-nums; }
   header { padding:34px 7vw 26px; color:#f7fbfd; background:linear-gradient(115deg,#12354a,#0b7085 62%,#d2983b); }
   h1 { margin:0; font-size:clamp(24px,4vw,38px); letter-spacing:.04em; } header p { margin:9px 0 0; opacity:.9; }
   main { max-width:1500px; margin:auto; padding:22px 5vw 50px; }
   .toolbar,.panel { background:#fffdf9d9; border:1px solid #ffffff; border-radius:14px; box-shadow:0 10px 28px #17324d14; }
   .toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:15px; }
-  select,button { min-height:38px; padding:7px 11px; border-radius:7px; border:1px solid #b7c8cf; font:inherit; }
+   select,button,input { min-height:38px; padding:7px 11px; border-radius:7px; border:1px solid #b7c8cf; font:inherit; font-variant-numeric:tabular-nums; }
   button { color:white; border:0; background:var(--blue); cursor:pointer; font-weight:700; } button:disabled { opacity:.6; cursor:wait; }
   a { color:#075d78; font-weight:bold; } .panel { margin-top:18px; padding:18px; }
   .cards { display:grid; gap:12px; grid-template-columns:repeat(4,minmax(140px,1fr)); } .card { padding:13px; background:#edf7f5; border-left:4px solid var(--blue); border-radius:7px; }
   .card strong { display:block; font-size:25px; } .notice { padding:10px 12px; margin:14px 0; border-radius:7px; background:#fff5dd; color:#704600; }
   .table-wrap { overflow:auto; } table { width:100%; border-collapse:collapse; white-space:nowrap; } th,td { padding:9px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; } th { background:#eaf3f3; position:sticky; top:0; } .tag { padding:2px 6px; border-radius:12px; background:#e4f2f0; color:#075e76; font-size:12px; } .need { color:var(--warn); font-weight:bold; } .error { color:var(--danger); }
-  .workspace { margin-top:18px; } .tab-list { display:flex; gap:8px; overflow-x:auto; padding:2px 2px 10px; border-bottom:1px solid var(--line); } .tab { flex:0 0 auto; color:#28566a; background:#edf5f2; border:1px solid #c8dadd; border-radius:7px 7px 0 0; cursor:pointer; } .tab.active { color:white; background:var(--blue); border-color:var(--blue); } .tab-panel { display:none; padding-top:16px; } .tab-panel.active { display:block; } .cabinet-head { display:grid; grid-template-columns:minmax(280px,.85fr) minmax(0,1.15fr); gap:18px; align-items:start; } .cabinet-image { display:block; width:100%; max-height:470px; object-fit:contain; background:#f2f5f4; border:1px solid var(--line); border-radius:8px; } .cabinet-meta { padding:14px; background:#edf7f5; border-left:4px solid var(--blue); border-radius:7px; } .cabinet-meta h2 { margin:0 0 5px; font-size:24px; } .cabinet-meta p { margin:3px 0; } .cabinet-meta a { display:inline-block; margin-top:10px; } .section-title { margin:24px 0 10px; font-size:20px; } .detail-text { white-space:pre-wrap; max-height:440px; }
+  .workspace { margin-top:18px; } .tab-list { display:flex; gap:8px; overflow-x:auto; padding:2px 2px 10px; border-bottom:1px solid var(--line); } .tab { flex:0 0 auto; color:#28566a; background:#edf5f2; border:1px solid #c8dadd; border-radius:7px 7px 0 0; cursor:pointer; } .tab.active { color:white; background:var(--blue); border-color:var(--blue); } .tab-panel { display:none; padding-top:16px; } .tab-panel.active { display:block; } .cabinet-meta { padding:14px; background:#edf7f5; border-left:4px solid var(--blue); border-radius:7px; } .cabinet-meta h2 { margin:0 0 5px; font-size:24px; } .cabinet-meta p { margin:3px 0; } .section-title { margin:24px 0 10px; font-size:20px; }
   details { margin-top:16px; } pre { overflow:auto; padding:12px; background:#102c3c; color:#eff8fa; border-radius:8px; }
-  @media (max-width:760px) { .cards { grid-template-columns:repeat(2,minmax(120px,1fr)); } .cabinet-head { grid-template-columns:1fr; } header,main { padding-left:5vw; padding-right:5vw; } }
+  .section-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:4px 0 10px; }
+  .section-heading h2 { margin:0; font-size:21px; }
+  .section-heading p { margin:0; color:#53707a; font-size:13px; }
+  .file-table td:last-child { text-align:right; }
+  .file-name { font-weight:700; color:#17324d; }
+  .file-path { display:block; color:#708891; font-size:12px; margin-top:2px; }
+  .status-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; }
+  .status-pill.completed { color:#166534; background:#dcfce7; }
+  .status-pill.processing { color:#92400e; background:#fef3c7; }
+  .status-pill.failed { color:#991b1b; background:#fee2e2; }
+  .status-pill.pending { color:#475569; background:#e2e8f0; }
+  .status-pill.processing .spinner { display:inline-block; width:12px; height:12px; border:2px solid #f59e0b; border-top-color:transparent; border-radius:50%; animation:spin .8s linear infinite; }
+  .inline-spinner { display:inline-block; width:12px; height:12px; margin-right:7px; vertical-align:-2px; border:2px solid #0a728c; border-top-color:transparent; border-radius:50%; animation:spin .8s linear infinite; }
+  .progress-track { width:120px; height:6px; margin-top:5px; overflow:hidden; border-radius:999px; background:#e5e7eb; }
+  .progress-value { height:100%; border-radius:inherit; background:#0a728c; transition:width .3s ease; }
+  .stage-text { display:block; margin-top:3px; color:#708891; font-size:12px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+   .file-action { min-height:32px; padding:5px 10px; font-size:13px; }
+   .workflow-steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-top:14px; }
+   .workflow-step { display:flex; gap:10px; align-items:flex-start; min-height:76px; padding:12px; border:1px solid var(--line); border-radius:10px; background:#f8fbfb; }
+   .workflow-step.active { border-color:var(--blue); background:#eaf7f5; box-shadow:0 0 0 2px #0a728c22; }
+   .workflow-step.completed { border-color:#86b99a; background:#effaf1; }
+   .workflow-step.blocked { border-color:#e7c27a; background:#fff8e8; }
+   .workflow-number { display:grid; place-items:center; flex:0 0 28px; width:28px; height:28px; border-radius:50%; color:white; background:#8aa0a7; font-weight:700; }
+   .workflow-step.active .workflow-number { background:var(--blue); }
+   .workflow-step.completed .workflow-number { background:#2f855a; }
+   .workflow-step strong,.workflow-step small { display:block; }
+   .workflow-step small { margin-top:3px; color:#708891; font-size:12px; }
+   .workflow-hint { margin-top:12px; padding:10px 12px; border-radius:8px; color:#28566a; background:#eef7f7; }
+   .cad-guide { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:14px 16px; border:1px solid #cfe2e4; border-radius:10px; background:#f5fbfa; }
+   .cad-guide-copy strong,.cad-guide-copy small { display:block; }
+   .cad-guide-copy small { margin-top:4px; color:#53707a; }
+   .cad-guide-actions { display:flex; gap:8px; flex-wrap:wrap; }
+   .primary-action { background:var(--blue); }
+   .secondary-action { color:#075d78; background:white; border:1px solid #b7ced1; }
+   @media (max-width:900px) { .workflow-steps { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .cad-action { background:#6d4aff; }
+  .empty-files { padding:20px; text-align:center; color:#708891; }
+  .cad-summary { display:none; margin:14px 0; padding:12px 14px; border:1px solid #cfe2e4; border-radius:10px; background:#f5fbfa; }
+  .cad-summary.visible { display:block; }
+  .cad-summary-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .cad-summary-title { font-weight:700; color:#17324d; }
+  .cad-summary-grid { display:grid; grid-template-columns:repeat(4,minmax(110px,1fr)); gap:8px; margin-top:10px; }
+  .cad-summary-metric { padding:8px 10px; border-radius:7px; background:#fff; border:1px solid #dce5e7; }
+  .cad-summary-metric span { display:block; color:#708891; font-size:12px; }
+  .cad-summary-metric strong { display:block; margin-top:2px; font-size:18px; }
+  .cad-prefilter-status { margin-top:8px; color:#53707a; font-size:12px; }
+  @media (max-width:760px) { .cad-summary-grid { grid-template-columns:repeat(2,minmax(110px,1fr)); } }
+  @media (max-width:760px) { .cards { grid-template-columns:repeat(2,minmax(120px,1fr)); } header,main { padding-left:5vw; padding-right:5vw; } .section-heading { align-items:flex-start; flex-direction:column; } }
 </style>
-<header><h1>慧工云杯工业软件创新实践竞赛设计方案</h1><p>项目输入 → PDF 图纸 → 多模态识别 → 知识库辅助 BOM → 可审计报价</p></header>
+<header><h1>慧工云杯工业软件创新实践竞赛设计方案</h1><p>多来源独立 BOM → LLM 约束融合 → 知识库与网络补全 → 可审计报价</p></header>
 <main>
-  <section class="toolbar"><label>项目 <select id="project"></select></label><button id="analyse">分析并生成 BOM</button><a id="download" href="#">导出 JSON</a><a id="downloadCsv" href="#">导出 BOM CSV</a><a id="downloadExcel" href="#">导出项目 Excel</a><span id="status"></span></section>
-  <section class="panel"><div class="cards" id="cards"></div><div id="notice"></div><div class="workspace"><div class="tab-list" id="tabs"></div><div id="tabPanels"></div></div></section>
+  <section class="toolbar"><label>项目 <select id="project"></select></label><label>运行结果 <select id="runHistory"><option value="">当前新运行</option></select></label><a id="download" href="#">导出 JSON</a><a id="downloadCsv" href="#">导出 BOM CSV</a><a id="downloadExcel" href="#">导出项目 Excel</a><span id="status"></span></section>
+  <section class="panel workflow-panel">
+    <div class="section-heading"><div><h2>处理流程</h2><p>除 CAD 首次框选外，其余步骤自动执行；页面只在需要人工操作时提示。</p></div><button id="restartWorkflow" class="file-action">重新检查流程</button></div>
+    <div class="workflow-steps">
+      <div class="workflow-step" data-workflow-step="sources"><span class="workflow-number">1</span><div><strong>自动读取资料</strong><small>Excel、DOCX、TXT、CSV 自动解析</small></div></div>
+      <div class="workflow-step" data-workflow-step="cad"><span class="workflow-number">2</span><div><strong>CAD 首次框选</strong><small>仅此步骤需要人工打开 Viewer 并框选 Region</small></div></div>
+      <div class="workflow-step" data-workflow-step="fusion"><span class="workflow-number">3</span><div><strong>自动筛选与融合</strong><small>Region 筛选、约束分析、融合 BOM 自动执行</small></div></div>
+      <div class="workflow-step" data-workflow-step="export"><span class="workflow-number">4</span><div><strong>查看与导出</strong><small>完成后直接查看 BOM、冲突和报价结果</small></div></div>
+    </div>
+    <div id="workflowHint" class="workflow-hint">请选择项目，系统将自动开始准备资料。</div>
+  </section>
+  <section class="panel">
+    <div class="section-heading"><div><h2>自动处理导航</h2><p>建议先查看或框选 CAD，但这一步可以跳过；点击自动运行后，系统会按实际可用资料完成解析、筛选与融合。</p></div></div>
+    <div class="cad-guide">
+      <div class="cad-guide-copy"><strong id="cadGuideTitle">当前项目尚未加载 CAD 状态</strong><small id="cadGuideText">可以打开 CAD 框选 Region，也可以直接开始自动运行。</small></div>
+      <div class="cad-guide-actions"><a id="cadGuideOpen" class="file-action cad-action" href="#">打开 CAD</a><button id="resumeRun" class="secondary-action">继续本次运行</button><button id="startAutomatic" class="primary-action">开始自动运行</button></div>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="section-heading"><div><h2>资料工作台</h2><p>每个文件独立显示处理状态；DWG/DXF 仅在需要时进入 CAD Viewer。</p></div><span id="fileRefreshStatus"></span></div>
+    <div class="table-wrap"><table class="file-table"><thead><tr><th>文件</th><th>类型</th><th>处理状态</th><th>说明</th><th>操作</th></tr></thead><tbody id="fileRows"><tr><td colspan="5" class="empty-files">正在读取项目资料...</td></tr></tbody></table></div>
+    <section id="cadSummary" class="cad-summary">
+      <div class="cad-summary-head"><span class="cad-summary-title">本次 CAD 运行结果</span><span id="cadSummaryRun" class="muted"></span></div>
+      <div class="cad-summary-grid">
+        <div class="cad-summary-metric"><span>Region 总数</span><strong id="cadRegionCount">0</strong></div>
+        <div class="cad-summary-metric"><span>有效 Region</span><strong id="cadValidRegionCount">0</strong></div>
+        <div class="cad-summary-metric"><span>含文字 Region</span><strong id="cadTextRegionCount">0</strong></div>
+      </div>
+    </section>
+    <div class="cards" id="cards"></div><div id="notice"></div><div class="workspace"><div class="tab-list" id="tabs"></div><div id="tabPanels"></div></div>
+    <section id="sourceSummary" class="cad-summary">
+      <div class="cad-summary-head"><span class="cad-summary-title">多来源资料分析</span><span id="sourceAnalysisTime" class="muted"></span></div>
+      <div class="cad-summary-grid">
+        <div class="cad-summary-metric"><span>Excel 基线 BOM</span><strong id="sourceExcelCount">0</strong></div>
+        <div class="cad-summary-metric"><span>技术约束</span><strong id="sourceConstraintCount">0</strong></div>
+        <div class="cad-summary-metric"><span>PDF/CAD 候选</span><strong id="sourceDrawingCount">0</strong></div>
+        <div class="cad-summary-metric"><span>融合 BOM</span><strong id="sourceMatchedCount">0</strong></div>
+      </div>
+      <div id="sourceDiffStatus" class="cad-prefilter-status">先独立解析各来源，再由文本模型应用约束并语义融合。</div>
+    </section>
+  </section>
 </main>
 <script>
-const select = document.querySelector('#project'); const analyse = document.querySelector('#analyse'); let report;
+const select = document.querySelector('#project'); const runHistory = document.querySelector('#runHistory'); const restartWorkflow = document.querySelector('#restartWorkflow'); const startAutomatic = document.querySelector('#startAutomatic'); const resumeRun = document.querySelector('#resumeRun'); const cadGuideOpen = document.querySelector('#cadGuideOpen'); const initialParams = new URLSearchParams(window.location.search); let report = {error:'当前尚未选择运行结果'}; let projectFiles = []; let selectedRunId = ''; let selectedRunState = null; let workflowBusy = false; let workflowTimer = null; let workflowLastCadRun = ''; let workflowCadAutomationRun = ''; let automaticRunRequested = false; let automaticCadSkipped = false; let cadSessionProject = ''; let cadSessionRunId = ''; let workflowRunId = '';
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[char]));
-async function loadProjects() { const data = await fetch('/api/projects').then(r => r.json()); select.innerHTML = data.projects.map(name => `<option>${escapeHtml(name)}</option>`).join(''); if (data.projects.length) loadReport(); }
-async function loadReport() { report = await fetch('/api/report?project=' + encodeURIComponent(select.value)).then(r => r.json()); render(); await loadCabinets(); }
-const bomTable = items => `<div class="table-wrap"><table><thead><tr><th>物料</th><th>规格/型号</th><th>单位</th><th>数量</th><th>品牌</th><th>来源</th><th>选型来源</th><th>证据</th><th>置信度</th><th>确认</th></tr></thead><tbody>${items.map(x=>`<tr><td>${escapeHtml(x.material_name)}</td><td>${escapeHtml(x.specification)}</td><td>${escapeHtml(x.unit)}</td><td>${escapeHtml(x.quantity)}</td><td>${escapeHtml(x.brand)}</td><td><span class="tag">${escapeHtml(x.source_type)}</span></td><td>${escapeHtml(x.selection_source)}</td><td>${escapeHtml(x.evidence)}</td><td>${Math.round((x.confidence||0)*100)}%</td><td class="${x.needs_confirmation?'need':''}">${x.needs_confirmation?'待人工确认':'已通过'}</td></tr>`).join('')}</tbody></table></div>`;
+const statusText = status => ({pending:'待处理',processing:'正在处理',completed:'已完成',failed:'处理失败'}[status] || status || '未知');
+const statusIcon = status => ({pending:'○',processing:'⏳',completed:'✓',failed:'⚠'}[status] || '•');
+function cadViewerUrl(file, runId = '') {
+  const params = new URLSearchParams({
+    project: select.value,
+    drawing: file.fileName
+  });
+  if (runId) params.set('runId', runId);
+  return `/cad_workspace.html?${params.toString()}`;
+}
+function cadSessionKey(project = select.value) { return `huigongyun.cadSessionRun.${project}`; }
+function restoreCadSession() { const runId = sessionStorage.getItem(cadSessionKey()); cadSessionProject = runId ? select.value : ''; cadSessionRunId = runId || ''; }
+function resetCadSession() { sessionStorage.removeItem(cadSessionKey()); cadSessionProject = ''; cadSessionRunId = ''; workflowRunId = ''; }
+function hasCadSession() { return cadSessionProject === select.value && Boolean(cadSessionRunId); }
+async function startCadSession(file) {
+  if (!file?.isCad) return '';
+  if (hasCadSession()) return cadSessionRunId;
+  const response = await fetch('/api/cad/runs/start', {method:'POST', headers:{'Content-Type':'application/json; charset=utf-8'}, body:JSON.stringify({project:select.value, drawingName:file.fileName})});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'CAD 会话创建失败');
+  cadSessionProject = select.value;
+  cadSessionRunId = data.runId || '';
+  workflowRunId = cadSessionRunId;
+  if (cadSessionRunId) sessionStorage.setItem(cadSessionKey(), cadSessionRunId);
+  return cadSessionRunId;
+}
+async function openCadWorkspace(file) {
+  try {
+    const runId = await startCadSession(file);
+    location.href = cadViewerUrl(file, runId);
+  } catch (error) {
+    document.querySelector('#status').textContent = error.message;
+  }
+}
+function renderProjectFiles() {
+  const rows = document.querySelector('#fileRows');
+  if (!projectFiles.length) { rows.innerHTML = '<tr><td colspan="5" class="empty-files">当前项目没有可识别的输入资料。</td></tr>'; return; }
+  rows.innerHTML = projectFiles.map(file => {
+    const displayFile = file.isCad && automaticRunRequested && automaticCadSkipped
+      ? {...file, status:'completed', stage:'已跳过 CAD', message:'本次自动运行未生成有效 Region，已跳过 CAD 来源；不影响其他资料融合。'}
+      : file;
+    const statusIconHtml = displayFile.status === 'processing' ? '<span class="spinner"></span>' : statusIcon(displayFile.status);
+    const statusHtml = `<span class="status-pill ${escapeHtml(displayFile.status)}">${statusIconHtml} ${statusText(displayFile.status)}</span><span class="stage-text">${escapeHtml(displayFile.stage || '')}</span>${displayFile.status === 'processing' ? `<div class="progress-track"><div class="progress-value" style="width:${Math.max(0, Math.min(100, Number(displayFile.progress || 0)))}%"></div></div>` : ''}`;
+    let actionHtml = '<span class="tag">等待项目分析</span>';
+    if (displayFile.status === 'processing') actionHtml = '<span class="tag">处理中...</span>';
+    else if (displayFile.isCad && (displayFile.status === 'completed' || displayFile.stage === 'region_pending')) actionHtml = `<a class="file-action cad-action" href="${cadViewerUrl(file)}" data-open-cad="${escapeHtml(file.fileName)}">打开 CAD</a>`;
+    else if (displayFile.status === 'pending' && ['PDF', 'DWG'].includes(displayFile.fileType)) actionHtml = '<span class="tag">将自动处理</span>';
+    else if (displayFile.status === 'failed') actionHtml = `<button class="file-action" data-start-file="${escapeHtml(file.fileName)}">重试</button>`;
+    return `<tr><td><span class="file-name">${escapeHtml(displayFile.fileName)}</span><span class="file-path">${escapeHtml(displayFile.relativePath)}</span></td><td><span class="tag">${escapeHtml(displayFile.fileType)}</span></td><td>${statusHtml}</td><td>${escapeHtml(displayFile.message)}</td><td>${actionHtml}</td></tr>`;
+  }).join('');
+  rows.querySelectorAll('[data-start-file]').forEach(button => button.onclick = () => startFileTask(button.dataset.startFile));
+  rows.querySelectorAll('[data-open-cad]').forEach(link => link.onclick = event => { event.preventDefault(); const file = projectFiles.find(item => item.fileName === link.dataset.openCad); if (file) void openCadWorkspace(file); });
+}
+async function loadCadSummary() {
+  const panel = document.querySelector('#cadSummary');
+  if (!select.value) { panel.classList.remove('visible'); return; }
+  try {
+    const response = await fetch('/api/cad/runs/summary?project=' + encodeURIComponent(select.value));
+    const data = await response.json();
+    if (!data.run || !hasCadSession()) { panel.classList.remove('visible'); const empty = {...data, run:null, regionCount:0, validRegionCount:0, textRegionCount:0, prefilters:{}}; updateWorkflow(empty); return empty; }
+    if (!data.runSummaryPath) { panel.classList.remove('visible'); updateWorkflow(data); return data; }
+    panel.classList.add('visible');
+    document.querySelector('#cadSummaryRun').textContent = `运行：${data.run.runId || '-'}`;
+    document.querySelector('#cadRegionCount').textContent = data.regionCount ?? 0;
+    document.querySelector('#cadValidRegionCount').textContent = data.validRegionCount ?? 0;
+    document.querySelector('#cadTextRegionCount').textContent = data.textRegionCount ?? 0;
+    updateWorkflow(data);
+    return data;
+  } catch (error) {
+    panel.classList.remove('visible');
+    updateWorkflow();
+    return null;
+  }
+}
+async function loadProjectFiles() { const target = document.querySelector('#fileRefreshStatus'); target.textContent = '正在刷新资料状态...'; try { const data = await fetch('/api/project-files?project=' + encodeURIComponent(select.value)).then(r => r.json()); projectFiles = data.files || []; renderProjectFiles(); target.textContent = `共 ${projectFiles.length} 个文件`; await loadCadSummary(); updateWorkflow(); } catch (error) { projectFiles = []; renderProjectFiles(); target.textContent = '资料状态读取失败'; updateWorkflow(); } }
+const runStatusText = status => ({completed:'已完成',resumable:'可继续',running:'处理中'}[status] || '未知');
+async function loadRunHistory() { const data = await fetch('/api/project-runs?project=' + encodeURIComponent(select.value)).then(r => r.json()); const keep = selectedRunId; runHistory.innerHTML = '<option value="">当前新运行（不加载历史 BOM）</option>' + (data.runs || []).map(run => { const detail = run.status === 'completed' ? `${run.bomCount || 0} 项` : `从 ${run.resumeStage || '下一阶段'} 继续`; return `<option value="${escapeHtml(run.runId)}">${escapeHtml(run.runId)} · ${escapeHtml(runStatusText(run.status))} · ${escapeHtml(detail)}</option>`; }).join(''); runHistory.value = keep && (data.runs || []).some(run => run.runId === keep) ? keep : ''; }
+function setWorkflowStep(name, state) {
+  const node = document.querySelector(`[data-workflow-step="${name}"]`);
+  if (node) { node.classList.remove('active', 'completed', 'blocked'); node.classList.add(state); }
+}
+function updateWorkflow(cadData = null) {
+  if (!select.value) return;
+  const nonCad = projectFiles.filter(file => !file.isCad);
+  const pendingNonCad = nonCad.filter(file => ['pending', 'processing'].includes(file.status));
+  const failedNonCad = nonCad.some(file => file.status === 'failed');
+  const cadFile = projectFiles.find(file => file.isCad);
+  const cadReady = cadData?.run?.status === 'content_ready';
+  const fused = Boolean(selectedRunState?.completed && selectedRunId && report && !report.error);
+  setWorkflowStep('sources', pendingNonCad.length ? 'active' : failedNonCad ? 'blocked' : 'completed');
+  setWorkflowStep('cad', cadReady || !cadFile || automaticRunRequested ? 'completed' : 'blocked');
+  setWorkflowStep('fusion', fused ? 'completed' : (automaticRunRequested && !pendingNonCad.length ? 'active' : (cadFile && !cadReady ? 'blocked' : 'active')));
+  setWorkflowStep('export', fused ? 'active' : 'blocked');
+  const hint = document.querySelector('#workflowHint');
+  const guideTitle = document.querySelector('#cadGuideTitle');
+  const guideText = document.querySelector('#cadGuideText');
+  const guideOpen = document.querySelector('#cadGuideOpen');
+  if (cadFile) {
+    guideOpen.href = cadViewerUrl(cadFile);
+    guideOpen.onclick = event => { event.preventDefault(); void openCadWorkspace(cadFile); };
+    guideOpen.style.display = 'inline-flex';
+    guideTitle.textContent = cadReady ? 'CAD Region 已准备完成' : '建议先打开 CAD 查看或框选 Region';
+    guideText.textContent = cadReady ? '可以直接开始自动运行；系统将使用当前 CAD Region。' : '如果只查看、不框选或 CAD 处理失败，也可以直接开始自动运行。';
+  } else {
+    guideOpen.style.display = 'none';
+    guideTitle.textContent = '当前项目没有可用 CAD 文件';
+    guideText.textContent = '可以直接开始自动运行，系统将使用 Excel、DOCX、PDF 等可用资料。';
+  }
+  startAutomatic.disabled = !select.value || workflowBusy;
+  resumeRun.disabled = workflowBusy || !selectedRunId || !selectedRunState || selectedRunState.completed || selectedRunState.status === 'running';
+  if (failedNonCad) hint.textContent = '有资料处理失败，请查看文件列表并重试。';
+  else if (pendingNonCad.length) hint.textContent = '正在自动处理项目资料，请稍候。';
+  else if (cadFile && !cadReady && !automaticRunRequested) hint.textContent = '建议先打开 CAD Viewer 查看或框选 Region；也可以直接点击“开始自动运行”。';
+  else if (cadFile && !cadReady && automaticRunRequested) hint.textContent = 'CAD 未产生可用 Region，已跳过 CAD，正在继续处理其他资料。';
+  else if (selectedRunState && !selectedRunState.completed) hint.textContent = `已选择历史运行，可从 ${selectedRunState.resumeStage || '下一阶段'} 继续。`;
+  else if (!fused) hint.textContent = '资料已准备完成，系统正在自动执行筛选、约束分析和 BOM 融合。';
+  else hint.textContent = '处理完成，可查看 BOM、冲突信息并导出结果。';
+}
+async function analyseAllSources(automatic = false) {
+  const status = document.querySelector('#sourceDiffStatus');
+  status.textContent = '正在独立解析 Excel、DOCX/TXT/CSV 和当前 CAD Region...';
+  try {
+    const response = await fetch('/api/project-sources/analyze', {method:'POST', headers:{'Content-Type':'application/json; charset=utf-8'}, body:JSON.stringify({project:select.value, runId:workflowRunId || cadSessionRunId})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '资料分析失败');
+    workflowRunId = data.runId || workflowRunId;
+    const comparison = data.comparison?.counts || {};
+    document.querySelector('#sourceSummary').classList.add('visible');
+    document.querySelector('#sourceAnalysisTime').textContent = data.generatedAt || '';
+    document.querySelector('#sourceExcelCount').textContent = data.excelBom?.length ?? 0;
+    document.querySelector('#sourceConstraintCount').textContent = data.constraints?.length ?? 0;
+    document.querySelector('#sourceDrawingCount').textContent = data.drawingBom?.length ?? 0;
+    document.querySelector('#sourceMatchedCount').textContent = comparison.matched ?? 0;
+    status.textContent = `分析完成：Excel 独有 ${comparison.excelOnly ?? 0} 项，图纸独有 ${comparison.drawingOnly ?? 0} 项，冲突 ${comparison.conflicts ?? 0} 项。结果已独立保存。`;
+    await loadProjectFiles();
+  } catch (error) {
+    status.textContent = error.message;
+    throw error;
+  }
+}
+function renderRunProgress(task, state, fallbackRunId = '') {
+  const runId = task.runId || state?.runId || fallbackRunId;
+  const counts = state?.progressCounts || {};
+  const sourceSummary = document.querySelector('#sourceSummary');
+  sourceSummary.classList.add('visible');
+  document.querySelector('#sourceAnalysisTime').textContent = `运行：${runId || '-'} · 已完成 ${state?.completedStageCount || 0}/${state?.stageCount || 9} 个阶段`;
+  document.querySelector('#sourceExcelCount').textContent = counts.excelBomCount ?? 0;
+  document.querySelector('#sourceConstraintCount').textContent = counts.constraintCount ?? 0;
+  document.querySelector('#sourceDrawingCount').textContent = (counts.pdfBomCount || 0) + (counts.cadBomCount || 0);
+  document.querySelector('#sourceMatchedCount').textContent = counts.fusionBomCount ?? 0;
+  const message = `${task.message || '正在处理'}（${task.progress || 0}%）`;
+  document.querySelector('#sourceDiffStatus').innerHTML = `<span class="inline-spinner"></span>${escapeHtml(message)}`;
+  document.querySelector('#workflowHint').textContent = `自动运行中：${message}`;
+  setWorkflowStep('fusion', 'active');
+}
+async function generateFusedBom(automatic = false, explicitRunId = '') {
+  const status = document.querySelector('#sourceDiffStatus');
+  document.querySelector('#sourceSummary').classList.add('visible');
+  status.innerHTML = '<span class="inline-spinner"></span>正在启动多来源 BOM：Excel / PDF / CAD / 文本约束将分别准备后由 LLM 融合...';
+  try {
+    const targetRunId = explicitRunId || workflowRunId || cadSessionRunId;
+    const response = await fetch('/api/project-bom/start', {method:'POST', headers:{'Content-Type':'application/json; charset=utf-8'}, body:JSON.stringify({project:select.value, runId:targetRunId})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '融合 BOM 任务启动失败');
+    let finished = false;
+    while (!finished) {
+      const taskResponse = await fetch('/api/tasks/status?taskId=' + encodeURIComponent(data.taskId));
+      const task = await taskResponse.json();
+      if (!taskResponse.ok) throw new Error(task.error || '融合任务状态读取失败');
+      const activeRunId = task.runId || targetRunId;
+      try {
+        const stateResponse = await fetch('/api/project-run-state?project=' + encodeURIComponent(select.value) + '&runId=' + encodeURIComponent(activeRunId));
+        if (stateResponse.ok) selectedRunState = await stateResponse.json();
+      } catch (_) {
+        // Keep task progress visible even when the optional state refresh fails.
+      }
+      renderRunProgress(task, selectedRunState, targetRunId);
+      finished = ['completed', 'failed'].includes(task.status);
+      if (!finished) await new Promise(resolve => setTimeout(resolve, 1200));
+      if (task.status === 'failed') throw new Error(task.error || task.message);
+      if (task.status === 'completed') {
+        const counts = task.result?.sourceAnalysis || {};
+        const fusion = task.result?.fusion || {};
+        document.querySelector('#sourceSummary').classList.add('visible');
+        document.querySelector('#sourceAnalysisTime').textContent = fusion.generatedAt || '';
+        document.querySelector('#sourceExcelCount').textContent = counts.excelBomCount ?? 0;
+        document.querySelector('#sourceConstraintCount').textContent = counts.constraintCount ?? 0;
+        document.querySelector('#sourceDrawingCount').textContent = (counts.pdfBomCount || 0) + (counts.cadBomCount || 0);
+        document.querySelector('#sourceMatchedCount').textContent = fusion.bomCount ?? 0;
+        status.textContent = `融合完成：Excel ${counts.excelBomCount || 0} 项、PDF ${counts.pdfBomCount || 0} 项、CAD ${counts.cadBomCount || 0} 项，输出 ${fusion.bomCount || 0} 项，冲突 ${fusion.conflicts?.length || 0} 项。`;
+        selectedRunId = task.result?.auditRunId || task.result?.fusion?.auditRunId || '';
+        workflowRunId = selectedRunId || workflowRunId;
+        await loadRunHistory();
+        runHistory.value = selectedRunId;
+        selectedRunState = await fetch('/api/project-run-state?project=' + encodeURIComponent(select.value) + '&runId=' + encodeURIComponent(selectedRunId)).then(response => response.json());
+        report = task.result?.report || await fetch('/api/report?project=' + encodeURIComponent(select.value) + '&runId=' + encodeURIComponent(selectedRunId)).then(response => response.json());
+        render();
+        await loadCabinets();
+      }
+    }
+  } catch (error) {
+    status.textContent = error.message;
+    throw error;
+  }
+}
+async function ensureAutomaticWorkflow() {
+  if (!select.value || workflowBusy || !automaticRunRequested) return;
+  workflowBusy = true;
+  try {
+    const pending = projectFiles.filter(file => !file.isCad && file.status === 'pending' && file.fileType === 'PDF');
+    for (const file of pending) await startFileTask(file.fileName, true);
+    const cadData = await loadCadSummary();
+    const cadReady = cadData?.run?.status === 'content_ready';
+    const cadRunId = cadData?.run?.runId || '';
+    automaticCadSkipped = projectFiles.some(file => file.isCad) && !cadReady;
+    if (automaticCadSkipped) {
+      document.querySelector('#workflowHint').textContent = 'CAD 未生成有效 Region，本次自动运行将跳过 CAD 来源，继续处理其他资料。';
+      renderProjectFiles();
+    }
+    if (cadReady && cadRunId && workflowCadAutomationRun !== cadRunId) {
+      workflowCadAutomationRun = cadRunId;
+      await analyseAllSources(true);
+      await generateFusedBom(true);
+    } else if ((!projectFiles.some(file => file.isCad) || !cadReady) && !projectFiles.some(file => !file.isCad && file.fileType === 'PDF' && ['pending', 'processing'].includes(file.status)) && !selectedRunId) {
+      await analyseAllSources(true);
+      await generateFusedBom(true);
+    }
+  } catch (error) {
+    document.querySelector('#workflowHint').textContent = error.message;
+  } finally {
+    workflowBusy = false;
+    updateWorkflow();
+  }
+}
+async function startAutomaticWorkflow() {
+  if (!select.value || workflowBusy) return;
+  automaticRunRequested = true;
+  automaticCadSkipped = false;
+  startAutomatic.disabled = true;
+  document.querySelector('#workflowHint').textContent = '已结束人工准备阶段，正在自动处理可用资料；CAD 无 Region 时会自动跳过。';
+  await loadProjectFiles();
+  const cadFile = projectFiles.find(file => file.isCad);
+  if (cadFile) {
+    try {
+      await startCadSession(cadFile);
+    } catch (error) {
+      document.querySelector('#workflowHint').textContent = `CAD 会话创建失败，已跳过 CAD 来源：${error.message}`;
+    }
+  }
+  await loadProjectFiles();
+  await ensureAutomaticWorkflow();
+}
+async function resumeCurrentRun() {
+  if (!select.value || workflowBusy) return;
+  workflowBusy = true;
+  resumeRun.disabled = true;
+  try {
+    const runId = selectedRunId;
+    if (!runId) throw new Error('请先从“运行结果”中选择需要继续的历史运行。');
+    const stateResponse = await fetch('/api/project-run-state?project=' + encodeURIComponent(select.value) + '&runId=' + encodeURIComponent(runId));
+    const state = await stateResponse.json();
+    if (!stateResponse.ok || !state.exists) throw new Error(state.error || state.message || '未找到选中的历史运行。');
+    if (state.completed) throw new Error('选中的运行已完成，无需继续。');
+    if (state.status === 'running') throw new Error('选中的运行仍在处理中，请稍后刷新状态。');
+    selectedRunState = state;
+    workflowRunId = runId;
+    cadSessionProject = select.value;
+    cadSessionRunId = runId;
+    document.querySelector('#workflowHint').textContent = `正在继续 ${runId}：已完成阶段会直接复用，不会重复调用模型。`;
+    await generateFusedBom(true, runId);
+  } catch (error) {
+    document.querySelector('#workflowHint').textContent = error.message;
+  } finally {
+    workflowBusy = false;
+    resumeRun.disabled = false;
+    updateWorkflow();
+  }
+}
+async function startFileTask(fileName, automatic = false) {
+  try {
+    const runId = workflowRunId || cadSessionRunId;
+    const response = await fetch(`/api/tasks/start?project=${encodeURIComponent(select.value)}&file=${encodeURIComponent(fileName)}${runId ? '&runId=' + encodeURIComponent(runId) : ''}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '任务启动失败');
+    workflowRunId = data.runId || workflowRunId;
+    document.querySelector('#status').textContent = `${fileName} 已开始处理`;
+    await pollTask(data.taskId);
+  } catch (error) {
+    document.querySelector('#status').textContent = error.message;
+    await loadProjectFiles();
+    if (automatic) throw error;
+  }
+}
+async function pollTask(taskId) {
+  let finished = false;
+  while (!finished) {
+    const response = await fetch(`/api/tasks/status?taskId=${encodeURIComponent(taskId)}`);
+    const task = await response.json();
+    if (!response.ok) throw new Error(task.error || '任务状态读取失败');
+    document.querySelector('#status').textContent = `${task.fileName}：${task.message}（${task.progress || 0}%）`;
+    await loadProjectFiles();
+    finished = ['completed', 'failed'].includes(task.status);
+    if (!finished) await new Promise(resolve => setTimeout(resolve, 1000));
+    if (finished && task.status === 'completed' && task.fileType === 'PDF') {
+      const eligible = task.result?.model_info?.source_eligible !== false;
+      document.querySelector('#status').textContent = eligible
+        ? 'PDF 来源已完成，等待多来源融合后展示最终 BOM'
+        : 'PDF 图纸质量不足，已跳过该来源；等待多来源融合后展示最终 BOM';
+    }
+  }
+}
+async function loadProjects() { const data = await fetch('/api/projects').then(r => r.json()); select.innerHTML = data.projects.map(name => `<option>${escapeHtml(name)}</option>`).join(''); const initialProject = initialParams.get('project'); if (initialProject && data.projects.includes(initialProject)) select.value = initialProject; restoreCadSession(); if (data.projects.length) loadReport(''); }
+async function loadReport(runId = '') { selectedRunId = runId; selectedRunState = null; report = {error:'当前尚未选择运行结果'}; render(); await loadProjectFiles(); await loadRunHistory(); if (!selectedRunId) return; const stateResponse = await fetch('/api/project-run-state?project=' + encodeURIComponent(select.value) + '&runId=' + encodeURIComponent(selectedRunId)); selectedRunState = await stateResponse.json(); if (!stateResponse.ok || !selectedRunState.exists) { report = {error:selectedRunState.error || selectedRunState.message || '历史运行状态读取失败'}; render(); return; } if (!selectedRunState.completed) { report = {error:'已选择未完成的历史运行'}; render(); updateWorkflow(); return; } report = selectedRunState.finalReport || await fetch('/api/report?project=' + encodeURIComponent(select.value) + '&runId=' + encodeURIComponent(selectedRunId)).then(r => r.json()); render(); await loadCabinets(); updateWorkflow(); }
+const bomTable = items => `<div class="table-wrap"><table><thead><tr><th>柜号</th><th>柜体名称</th><th>柜型</th><th>柜体规格</th><th>物料</th><th>规格/型号</th><th>单位</th><th>数量</th><th>品牌</th><th>证据</th></tr></thead><tbody>${items.map(x=>`<tr><td>${escapeHtml(x.cabinet_no)}</td><td>${escapeHtml(x.cabinet_name)}</td><td>${escapeHtml(x.cabinet_type)}</td><td>${escapeHtml(x.cabinet_specification)}</td><td>${escapeHtml(x.material_name)}</td><td>${escapeHtml(x.specification)}</td><td>${escapeHtml(x.unit)}</td><td>${escapeHtml(x.quantity)}</td><td>${escapeHtml(x.brand)}</td><td>${escapeHtml(x.evidence)}</td></tr>`).join('')}</tbody></table></div>`;
+const cabinetQuoteTable = cabinets => { const summaries = report.quote?.cabinet_summaries || []; const byId = Object.fromEntries(summaries.map(x=>[x.cabinet_id,x])); const rows = cabinets.map(x=>{const s=byId[x.cabinet_id]||x; return `<tr><td>${escapeHtml(x.cabinet_no)}</td><td>${escapeHtml(x.cabinet_name)}</td><td>${escapeHtml(x.cabinet_type)}</td><td>${escapeHtml(x.cabinet_specification)}</td><td>${escapeHtml(x.cabinet_quantity==null?'待确认':x.cabinet_quantity)}</td><td>${s.unit_price==null?'待确认':Number(s.unit_price).toFixed(2)}</td><td>${s.total_price==null?'待确认':Number(s.total_price).toFixed(2)}</td><td>${s.needs_confirmation?'待确认':'已完成'}</td></tr>`}).join(''); const total = summaries.reduce((sum,x)=>sum+(Number(x.total_price)||0),0); return `<h3 class="section-title">项目整柜报价汇总</h3><div class="table-wrap"><table><thead><tr><th>柜号</th><th>柜体名称</th><th>柜型</th><th>柜体规格</th><th>数量(台)</th><th>单台报价(元)</th><th>总价(元)</th><th>状态</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="6">项目整柜报价合计</th><th>${total.toFixed(2)}</th><th></th></tr></tfoot></table></div>`; };
 function quoteEditor() { const quote=report.quote||{}; const lines=quote.lines||[]; if (!lines.length) return '<div class="notice">尚未生成报价行。</div>'; return `<details open><summary>报价确认（表价/估算价可批量修改）</summary><div class="table-wrap"><table><thead><tr><th>物料</th><th>规格/型号</th><th>数量</th><th>单价(元)</th><th>金额(元)</th><th>价格来源</th><th>确认状态</th></tr></thead><tbody>${lines.map(x=>`<tr><td>${escapeHtml(x.material_name)}</td><td>${escapeHtml(x.specification)}</td><td>${escapeHtml(x.quantity)}</td><td><input class="price-input" data-price-id="${escapeHtml(x.item_id)}" type="number" min="0" step="0.01" value="${x.unit_price==null?'':x.unit_price}"></td><td>${x.amount==null?'待确认':Number(x.amount).toFixed(2)}</td><td>${escapeHtml(x.price_type||'待确认')} / ${escapeHtml(x.price_source||'')}</td><td class="${x.needs_confirmation?'need':''}">${x.needs_confirmation?'待人工确认':'已通过'}</td></tr>`).join('')}</tbody></table></div><p>折扣系数：<input id="discount-factor" type="number" min="0" max="2" step="0.01" value="${quote.discount_factor==null?1:quote.discount_factor}">　人工费：<input id="extra-labor" type="number" min="0" step="0.01" value="${quote.extra_costs?.labor||0}">　运费：<input id="extra-freight" type="number" min="0" step="0.01" value="${quote.extra_costs?.freight||0}">　包装费：<input id="extra-packaging" type="number" min="0" step="0.01" value="${quote.extra_costs?.packaging||0}"></p><button id="submit-requote">保存人工确认并重新报价</button><span id="requote-status"></span><p>可计价小计：${escapeHtml(quote.subtotal_known_or_estimated)} 元；正式合价：${quote.total==null?'待确认':escapeHtml(quote.total+' 元')}；估算行：${escapeHtml(quote.estimated_line_count||0)}。</p></details>`; }
 async function submitRequote() { const overrides=[...document.querySelectorAll('.price-input')].map(input=>({item_id:input.dataset.priceId,unit_price:input.value===''?null:Number(input.value)})).filter(x=>x.unit_price!=null && Number.isFinite(x.unit_price)); const body={project:select.value,price_overrides:overrides,discount_factor:Number(document.querySelector('#discount-factor')?.value||1),extra_costs:{labor:Number(document.querySelector('#extra-labor')?.value||0),freight:Number(document.querySelector('#extra-freight')?.value||0),packaging:Number(document.querySelector('#extra-packaging')?.value||0)}}; const status=document.querySelector('#requote-status'); if(status) status.textContent=' 正在保存...'; const response=await fetch('/api/requote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); const data=await response.json(); if(!response.ok || data.error) throw new Error(data.error||'报价更新失败'); report=data; render(); await loadCabinets(); }
 function activateTab(id) { document.querySelectorAll('.tab').forEach(tab => tab.classList.toggle('active', tab.dataset.tab === id)); document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === id)); }
-function renderWorkspace(cabinets) { const tabs = document.querySelector('#tabs'); const panels = document.querySelector('#tabPanels'); const bom = report.bom || []; const issues = report.issues || []; tabs.innerHTML = '<button class="tab active" data-tab="summary-panel">项目汇总</button>' + cabinets.map((item,index) => `<button class="tab" data-tab="cabinet-panel-${index}">${escapeHtml(item.cabinet_name)}</button>`).join(''); panels.innerHTML = `<section class="tab-panel active" id="summary-panel">${bomTable(bom)}${quoteEditor()}<details><summary>查看图纸事实和运行信息</summary><pre>${escapeHtml(JSON.stringify({facts:report.facts,issues},null,2))}</pre></details></section>` + cabinets.map((item,index) => `<section class="tab-panel" id="cabinet-panel-${index}"><div class="cabinet-head"><img class="cabinet-image" src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.cabinet_name)} 柜体切图"><div class="cabinet-meta"><h2>${escapeHtml(item.cabinet_name)}</h2><p>柜号：${escapeHtml(item.cabinet_no)}</p><p>BOM：${escapeHtml(item.bom_count)} 条${item.error ? ' · <span class="error">处理异常</span>' : ''}</p><a href="#" data-raw="${index}">查看多模态原生识别文本</a></div></div><h3 class="section-title">该柜体 BOM</h3><div id="cabinet-bom-${index}"><div class="notice">切换到此页签后加载 BOM。</div></div><details><summary>查看该柜体原生识别结果</summary><pre class="detail-text" id="cabinet-raw-${index}">尚未加载。</pre></details></section>`).join(''); const requoteButton=document.querySelector('#submit-requote'); if(requoteButton) requoteButton.onclick=async()=>{ try{await submitRequote();}catch(error){const node=document.querySelector('#requote-status');if(node)node.textContent=' '+error.message;} }; tabs.querySelectorAll('.tab').forEach(tab => tab.onclick = async () => { activateTab(tab.dataset.tab); const index = tab.dataset.tab.replace('cabinet-panel-',''); if (index !== tab.dataset.tab) await loadCabinetDetail(cabinets[Number(index)], Number(index)); }); panels.querySelectorAll('a[data-raw]').forEach(link => link.onclick = async event => { event.preventDefault(); const index = Number(link.dataset.raw); await loadCabinetRaw(cabinets[index], index); document.querySelector('#cabinet-raw-'+index).parentElement.open = true; }); }
-async function loadCabinetRaw(item, index) { const target = document.querySelector('#cabinet-raw-'+index); if (target.dataset.loaded) return; target.textContent = '正在加载...'; try { target.textContent = await fetch(item.raw_url).then(r => r.text()); target.dataset.loaded = '1'; } catch { target.textContent = '读取原生识别结果失败。'; } }
-async function loadCabinetDetail(item, index) { const target = document.querySelector('#cabinet-bom-'+index); if (target.dataset.loaded) return; target.innerHTML = '<div class="notice">正在加载该柜体 BOM...</div>'; try { const data = await fetch(item.bom_url).then(r => r.json()); target.innerHTML = bomTable(data.items || []); target.dataset.loaded = '1'; await loadCabinetRaw(item, index); } catch { target.innerHTML = '<div class="notice">读取该柜体 BOM 失败。</div>'; } }
-async function loadCabinets() { const data = await fetch('/api/cabinets?project=' + encodeURIComponent(select.value)).then(r => r.json()); renderWorkspace(data.cabinets || []); }
-function render() { if (!report || report.error) { document.querySelector('#status').textContent = report?.error || ''; return; } const bom = report.bom || []; document.querySelector('#cards').innerHTML = [['状态',report.status],['PDF 页面',report.facts?.pages || 0],['BOM 行',bom.length],['待确认',bom.filter(x=>x.needs_confirmation).length]].map(([key,value])=>`<div class="card"><span>${key}</span><strong>${escapeHtml(value)}</strong></div>`).join(''); document.querySelector('#notice').innerHTML = (report.errors||[]).concat(report.facts?.errors||[]).map(x=>`<div class="notice">${escapeHtml(x)}</div>`).join('') || '<div class="notice">已启用可追溯报价。缺价行可在“报价确认”中录入；缺少可靠表价时的模型估算会单独标记。</div>'; document.querySelector('#download').href='/api/export/json?project='+encodeURIComponent(select.value); document.querySelector('#downloadCsv').href='/api/export/csv?project='+encodeURIComponent(select.value); document.querySelector('#downloadExcel').href='/api/export/excel?project='+encodeURIComponent(select.value); }
-analyse.onclick = async () => { analyse.disabled=true; document.querySelector('#status').textContent='正在渲染、切分图纸并生成 BOM...'; try { report = await fetch('/api/analyse?project='+encodeURIComponent(select.value)).then(r=>r.json()); render(); await loadCabinets(); document.querySelector('#status').textContent='分析完成'; } finally { analyse.disabled=false; } };
-select.onchange=loadReport; loadProjects();
+function renderWorkspace(cabinets) { const tabs = document.querySelector('#tabs'); const panels = document.querySelector('#tabPanels'); const issues = report.issues || []; tabs.innerHTML = '<button class="tab active" data-tab="summary-panel">项目汇总</button>' + cabinets.map((item,index) => `<button class="tab" data-tab="cabinet-panel-${index}">${escapeHtml(item.cabinet_name)}</button>`).join(''); panels.innerHTML = `<section class="tab-panel active" id="summary-panel">${cabinetQuoteTable(cabinets)}<details><summary>查看图纸事实和运行信息</summary><pre>${escapeHtml(JSON.stringify({facts:report.facts,issues},null,2))}</pre></details></section>` + cabinets.map((item,index) => { const summary=(report.quote?.cabinet_summaries||[]).find(x=>x.cabinet_id===item.cabinet_id)||{}; return `<section class="tab-panel" id="cabinet-panel-${index}"><div class="cabinet-meta"><h2>${escapeHtml(item.cabinet_name)}</h2><p>柜号：${escapeHtml(item.cabinet_no)}</p><p>柜体数量：${escapeHtml(item.cabinet_quantity == null ? '待确认' : item.cabinet_quantity + ' 台')}</p><p>单台柜体总价：${summary.unit_price == null ? '待确认' : Number(summary.unit_price).toFixed(2) + ' 元'}</p><p>BOM：${escapeHtml(item.bom_count)} 条${item.error ? ' · <span class="error">处理异常</span>' : ''}</p></div><h3 class="section-title">该柜体 BOM（单台柜内数量）</h3><div id="cabinet-bom-${index}"><div class="notice">切换到此页签后加载 BOM。</div></div></section>`; }).join(''); tabs.querySelectorAll('.tab').forEach(tab => tab.onclick = async () => { activateTab(tab.dataset.tab); const index = tab.dataset.tab.replace('cabinet-panel-',''); if (index !== tab.dataset.tab) await loadCabinetDetail(cabinets[Number(index)], Number(index)); }); }
+async function loadCabinetDetail(item, index) { const target = document.querySelector('#cabinet-bom-'+index); if (target.dataset.loaded) return; if (Array.isArray(item.items)) { target.innerHTML = bomTable(item.items); target.dataset.loaded = '1'; return; } target.innerHTML = '<div class="notice">正在加载该柜体 BOM...</div>'; try { const data = await fetch(item.bom_url).then(r => r.json()); target.innerHTML = bomTable(data.items || []); target.dataset.loaded = '1'; } catch { target.innerHTML = '<div class="notice">读取该柜体 BOM 失败。</div>'; } }
+async function loadCabinets() { const query = `project=${encodeURIComponent(select.value)}${selectedRunId ? '&runId=' + encodeURIComponent(selectedRunId) : ''}`; const data = await fetch('/api/cabinets?' + query).then(r => r.json()); renderWorkspace(data.cabinets || []); }
+  function render() { if (!report || report.error) { const stateMessage = selectedRunState && !selectedRunState.completed ? `已选择历史运行 ${escapeHtml(selectedRunId)}：${escapeHtml(selectedRunState.message || '尚未完成')}。请点击“继续本次运行”从 ${escapeHtml(selectedRunState.resumeStage || '下一阶段')} 继续。` : '当前页面是新运行状态，尚未加载历史 BOM。请选择运行结果，或开始新的分析。'; document.querySelector('#cards').innerHTML=''; document.querySelector('#tabs').innerHTML=''; document.querySelector('#tabPanels').innerHTML=''; document.querySelector('#notice').innerHTML=`<div class="notice">${stateMessage}</div>`; document.querySelector('#status').textContent = selectedRunState && !selectedRunState.completed ? `历史运行：${runStatusText(selectedRunState.status)}` : (report?.error || ''); document.querySelector('#download').href='#'; document.querySelector('#downloadCsv').href='#'; document.querySelector('#downloadExcel').href='#'; return; } const bom = report.bom || []; const isSourceBom = report.model_info?.pipeline === 'pdf_bom_source'; document.querySelector('#cards').innerHTML = [['状态',report.status],['PDF 页面',report.facts?.pages || 0],['BOM 行',bom.length],['报价行',(report.quote?.lines || []).length]].map(([key,value])=>`<div class="card"><span>${key}</span><strong>${escapeHtml(value)}</strong></div>`).join(''); const errors = (report.errors||[]).concat(report.facts?.errors||[]); document.querySelector('#notice').innerHTML = errors.length ? errors.map(x=>`<div class="notice">${escapeHtml(x)}</div>`).join('') : isSourceBom ? '<div class="notice">当前结果是独立 PDF 图纸 BOM，尚未执行知识库补全、网络检索和报价。请在其他来源准备完成后点击“生成融合 BOM”。</div>' : '<div class="notice">融合 BOM 已进入知识库、可选网络检索和报价阶段；缺价或冲突项仍需人工确认。</div>'; const suffix=selectedRunId?'&runId='+encodeURIComponent(selectedRunId):''; document.querySelector('#download').href='/api/export/json?project='+encodeURIComponent(select.value)+suffix; document.querySelector('#downloadCsv').href='/api/export/csv?project='+encodeURIComponent(select.value)+suffix; document.querySelector('#downloadExcel').href='/api/export/excel?project='+encodeURIComponent(select.value)+suffix; }
+startAutomatic.onclick = startAutomaticWorkflow;
+resumeRun.onclick = resumeCurrentRun;
+restartWorkflow.onclick = () => { workflowCadAutomationRun = ''; selectedRunId = ''; automaticRunRequested = false; automaticCadSkipped = false; resetCadSession(); report = {error:'正在重新检查当前项目流程'}; render(); void loadReport(''); };
+select.onchange = () => { workflowCadAutomationRun = ''; selectedRunId = ''; automaticRunRequested = false; automaticCadSkipped = false; resetCadSession(); void loadReport(''); };
+runHistory.onchange = () => loadReport(runHistory.value);
+loadProjects();
+setInterval(async () => {
+  if (!select.value || workflowBusy) return;
+  await loadProjectFiles();
+  await ensureAutomaticWorkflow();
+}, 4000);
 </script>
 </html>

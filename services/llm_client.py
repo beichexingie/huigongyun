@@ -57,6 +57,74 @@ class CompatibleChatClient:
         self.reasoning_effort = reasoning_effort or ""
         self.thinking = thinking or ""
         self.json_mode = json_mode
+        self.last_response_diagnostics: dict[str, Any] = {}
+
+    def copy_with(
+        self,
+        *,
+        thinking: str | None = None,
+        json_mode: bool | None = None,
+        max_tokens: int | None = None,
+    ) -> "CompatibleChatClient":
+        """Create a stage-specific client without changing global settings."""
+        return CompatibleChatClient(
+            api_url=self.api_url,
+            api_key=self.api_key,
+            model=self.model,
+            timeout=self.timeout,
+            use_system_proxy=self.use_system_proxy,
+            max_tokens=self.max_tokens if max_tokens is None else max_tokens,
+            reasoning_effort=self.reasoning_effort,
+            thinking=self.thinking if thinking is None else thinking,
+            json_mode=self.json_mode if json_mode is None else json_mode,
+        )
+
+    def _extension_payload(self, include_thinking: bool = True, include_reasoning: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if include_reasoning and self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        if include_thinking and self.thinking in {"enabled", "disabled"}:
+            payload["thinking"] = {"type": self.thinking}
+        return payload
+
+    def _extension_candidates(self) -> list[dict[str, Any]]:
+        candidates = [
+            self._extension_payload(True, True),
+            self._extension_payload(True, False),
+            self._extension_payload(False, True),
+            {},
+        ]
+        unique: list[dict[str, Any]] = []
+        for candidate in candidates:
+            if candidate not in unique:
+                unique.append(candidate)
+        return unique
+
+    def _sdk_request_args(self, messages: list[dict[str, Any]], stream: bool, extensions: dict[str, Any]) -> dict[str, Any]:
+        request_args: dict[str, Any] = {"model": self.model, "messages": messages, "stream": stream}
+        if self.max_tokens:
+            request_args["max_tokens"] = self.max_tokens
+        if self.json_mode and not stream:
+            request_args["response_format"] = {"type": "json_object"}
+        if extensions:
+            # OpenAI SDK reserves top-level keyword arguments. extra_body keeps
+            # provider-specific fields in the JSON request body without causing
+            # Completions.create() to reject them locally.
+            request_args["extra_body"] = extensions
+        return request_args
+
+    @staticmethod
+    def _message_text(message: Any) -> str:
+        content = getattr(message, "content", None)
+        if isinstance(content, list):
+            content = "".join(
+                str(part.get("text") or "")
+                for part in content
+                if isinstance(part, dict)
+            )
+        if isinstance(content, str) and content.strip():
+            return content
+        return ""
 
     def chat(
         self,
@@ -71,7 +139,49 @@ class CompatibleChatClient:
             return sdk_result
         if stream:
             raise LlmError("当前环境未安装 OpenAI SDK，不能流式接收模型输出")
-        return self._chat_with_urllib(messages)
+        candidates = self._extension_candidates()
+        last_error: Exception | None = None
+        for extensions in candidates:
+            try:
+                return self._chat_with_urllib(messages, extensions)
+            except LlmError as exc:
+                if extensions and self._is_extension_rejection(exc):
+                    last_error = exc
+                    continue
+                raise
+        raise LlmError(f"模型扩展参数兼容失败：{last_error}")
+
+    def chat_json(
+        self,
+        messages: list[dict[str, Any]],
+        max_attempts: int = 3,
+    ) -> tuple[str, dict[str, Any]]:
+        """Request a JSON object and repair malformed responses with bounded retries."""
+        if max_attempts < 1:
+            raise ValueError("max_attempts 必须大于 0")
+        request_messages = list(messages)
+        errors: list[str] = []
+        for attempt in range(1, max_attempts + 1):
+            response = self.chat(request_messages)
+            try:
+                return response, extract_json(response)
+            except LlmError as exc:
+                errors.append(f"第 {attempt} 次 JSON 解析失败：{exc}")
+                if attempt >= max_attempts:
+                    break
+                request_messages = [
+                    *messages,
+                    {"role": "assistant", "content": response[-30_000:]},
+                    {
+                        "role": "user",
+                        "content": (
+                            "上一次回答不是可解析的 JSON 对象。请在不改变原任务事实和约束的前提下，"
+                            "仅修复输出格式：直接返回一个严格合法的 JSON 对象，不要 Markdown、"
+                            "不要解释、不要额外文本。"
+                        ),
+                    },
+                ]
+        raise LlmError("模型输出 JSON 解析失败，已自动重试 " + str(max_attempts) + " 次：" + "；".join(errors))
 
     def _chat_with_openai_sdk(
         self,
@@ -96,22 +206,28 @@ class CompatibleChatClient:
                 max_retries=2,
                 http_client=http_client,
             )
-            request_args: dict[str, Any] = {"model": self.model, "messages": messages, "stream": stream}
-            if self.max_tokens:
-                request_args["max_tokens"] = self.max_tokens
-            if self.reasoning_effort:
-                request_args["reasoning_effort"] = self.reasoning_effort
-            if self.thinking in {"enabled", "disabled"}:
-                request_args["thinking"] = {"type": self.thinking}
-            if self.json_mode and not stream:
-                request_args["response_format"] = {"type": "json_object"}
-            response = client.chat.completions.create(**request_args)
+            candidates = self._extension_candidates()
+            last_extension_error: Exception | None = None
+            response = None
+            for index, extensions in enumerate(candidates):
+                try:
+                    response = client.chat.completions.create(
+                        **self._sdk_request_args(messages, stream, extensions)
+                    )
+                    break
+                except Exception as exc:
+                    if extensions and self._is_extension_rejection(exc) and index < len(candidates) - 1:
+                        last_extension_error = exc
+                        continue
+                    raise
+            if response is None:
+                raise LlmError(f"模型扩展参数兼容失败：{last_extension_error}")
             if stream:
                 chunks: list[str] = []
                 for chunk in response:
                     if not chunk.choices:
                         continue
-                    delta = chunk.choices[0].delta.content
+                    delta = getattr(chunk.choices[0].delta, "content", None)
                     if delta:
                         chunks.append(delta)
                         if on_delta:
@@ -121,19 +237,19 @@ class CompatibleChatClient:
                     raise LlmError("流式模型响应为空")
                 return content
             message = response.choices[0].message
-            content = message.content
-            if isinstance(content, list):
-                content = "".join(
-                    str(part.get("text") or "")
-                    for part in content
-                    if isinstance(part, dict)
-                )
-            if not isinstance(content, str):
-                raise LlmError("模型响应内容不是文本")
-            if not content.strip():
-                reasoning = getattr(message, "reasoning_content", None)
-                suffix = f"；reasoning_content 长度={len(reasoning)}" if isinstance(reasoning, str) else ""
-                raise LlmError("模型响应内容为空" + suffix)
+            content = self._message_text(message)
+            reasoning = getattr(message, "reasoning_content", None)
+            self.last_response_diagnostics = {
+                "finish_reason": getattr(response.choices[0], "finish_reason", None),
+                "content_chars": len(content),
+                "reasoning_chars": len(reasoning) if isinstance(reasoning, str) else 0,
+                "has_content": bool(content.strip()),
+                "has_reasoning_content": bool(isinstance(reasoning, str) and reasoning.strip()),
+            }
+            if not content:
+                if isinstance(reasoning, str) and reasoning.strip():
+                    raise LlmError("模型仅返回 reasoning_content，未返回最终 content")
+                raise LlmError("模型响应内容为空")
             return content
         except Exception as exc:
             # SDK errors are converted to the same application-level error as urllib errors.
@@ -141,16 +257,23 @@ class CompatibleChatClient:
                 raise LlmError(f"模型请求失败: {exc}") from exc
             raise
 
-    def _chat_with_urllib(self, messages: list[dict[str, Any]]) -> str:
+    @staticmethod
+    def _is_extension_rejection(exc: Exception) -> bool:
+        text = str(exc).lower()
+        markers = (
+            "thinking", "reasoning_effort", "unexpected keyword", "extra_body",
+            "unknown parameter", "unsupported parameter", "invalid parameter",
+        )
+        return any(marker in text for marker in markers)
+
+    def _chat_with_urllib(self, messages: list[dict[str, Any]], extensions: dict[str, Any] | None = None) -> str:
         body: dict[str, Any] = {"model": self.model, "messages": messages}
         if self.max_tokens:
             body["max_tokens"] = self.max_tokens
-        if self.reasoning_effort:
-            body["reasoning_effort"] = self.reasoning_effort
-        if self.thinking in {"enabled", "disabled"}:
-            body["thinking"] = {"type": self.thinking}
         if self.json_mode:
             body["response_format"] = {"type": "json_object"}
+        if extensions:
+            body.update(extensions)
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
             self.api_url,
@@ -170,6 +293,11 @@ class CompatibleChatClient:
                 break
             except urllib.error.HTTPError as exc:
                 response_text = exc.read().decode("utf-8", errors="replace")[:2000]
+                if extensions and exc.code in {400, 422} and self._is_extension_rejection_text(response_text):
+                    candidates = self._extension_candidates()
+                    current_index = candidates.index(extensions) if extensions in candidates else 0
+                    if current_index < len(candidates) - 1:
+                        return self._chat_with_urllib(messages, candidates[current_index + 1])
                 retry_after = exc.headers.get("Retry-After")
                 request_id = exc.headers.get("X-Request-Id") or exc.headers.get("X-Tt-Logid")
                 if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
@@ -195,18 +323,41 @@ class CompatibleChatClient:
         if body is None:
             raise LlmError("模型请求失败: 重试后仍没有得到响应")
         try:
-            content = body["choices"][0]["message"]["content"]
+            message = body["choices"][0]["message"]
+            content = message.get("content") if isinstance(message, dict) else None
             if isinstance(content, list):
                 content = "".join(
                     str(part.get("text") or "")
                     for part in content
                     if isinstance(part, dict)
                 )
-            if not isinstance(content, str) or not content.strip():
+            if not isinstance(content, str):
+                content = ""
+            reasoning = message.get("reasoning_content") if isinstance(message, dict) else None
+            choice = body.get("choices", [{}])[0]
+            self.last_response_diagnostics = {
+                "finish_reason": choice.get("finish_reason") if isinstance(choice, dict) else None,
+                "content_chars": len(content),
+                "reasoning_chars": len(reasoning) if isinstance(reasoning, str) else 0,
+                "has_content": bool(content.strip()),
+                "has_reasoning_content": bool(isinstance(reasoning, str) and reasoning.strip()),
+            }
+            if not content.strip():
+                if isinstance(reasoning, str) and reasoning.strip():
+                    raise LlmError("模型仅返回 reasoning_content，未返回最终 content")
                 raise LlmError("模型响应内容为空")
             return content
         except (KeyError, IndexError, TypeError) as exc:
             raise LlmError("模型响应缺少 choices.message.content") from exc
+
+    @staticmethod
+    def _is_extension_rejection_text(text: str) -> bool:
+        lowered = text.lower()
+        markers = (
+            "thinking", "reasoning_effort", "unknown parameter", "unsupported parameter",
+            "invalid parameter", "extra_body", "unexpected keyword",
+        )
+        return any(marker in lowered for marker in markers)
 
 
 def image_to_base64_data_url(

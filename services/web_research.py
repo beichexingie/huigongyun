@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from core.models import BomItem
-from services.llm_client import CompatibleChatClient, LlmError, extract_json
+from services.llm_client import CompatibleChatClient, LlmError
 from services.serper_client import SerperClient, SerperError
 
 
@@ -107,12 +107,11 @@ class WebResearchService:
             for item in candidates
         ]
         try:
-            plan_response = self.text_model.chat([{
+            plan_response, plan = self.text_model.chat_json([{
                 "role": "user",
                 "content": RESEARCH_PLAN_PROMPT.replace("{project_input}", project_input[:24000])
                 .replace("{items}", json.dumps(payload, ensure_ascii=False)),
             }])
-            plan = extract_json(plan_response)
             trace["plan_response"] = plan_response
         except LlmError as exc:
             errors.append(f"网络检索规划失败: {exc}")
@@ -152,13 +151,12 @@ class WebResearchService:
                 "shopping": result.get("shopping", [])[:5],
             })
         try:
-            review_response = self.text_model.chat([{
+            review_response, review = self.text_model.chat_json([{
                 "role": "user",
                 "content": RESEARCH_REVIEW_PROMPT.replace("{project_input}", project_input[:24000])
                 .replace("{items}", json.dumps(payload, ensure_ascii=False))
                 .replace("{search_results}", json.dumps(compact_results, ensure_ascii=False)),
             }])
-            review = extract_json(review_response)
             trace["review_response"] = review_response
         except LlmError as exc:
             errors.append(f"网络检索分析失败: {exc}")

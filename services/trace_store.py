@@ -12,11 +12,11 @@ from typing import Any
 class TraceStore:
     """Persists every analysis stage so model decisions can be audited."""
 
-    def __init__(self, root: Path, project: str) -> None:
+    def __init__(self, root: Path, project: str, run_dir: Path | None = None) -> None:
         safe_project = re.sub(r'[\\/:*?"<>|]+', "_", project).strip() or "unnamed_project"
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        self.run_dir = root / "runs" / safe_project / run_id
-        self.run_dir.mkdir(parents=True, exist_ok=False)
+        self.run_dir = run_dir or root / "runs" / safe_project / run_id
+        self.run_dir.mkdir(parents=True, exist_ok=True)
         self.artifacts: dict[str, Any] = {"run_dir": str(self.run_dir), "files": {}}
 
     def write_text(self, name: str, text: str) -> Path:

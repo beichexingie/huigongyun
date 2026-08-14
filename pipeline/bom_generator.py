@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from core.models import BomItem, Cabinet, DrawingFact
-from services.llm_client import CompatibleChatClient, LlmError, extract_json
+from services.llm_client import CompatibleChatClient, LlmError
 
 
 RULES = {
@@ -35,6 +35,9 @@ def _direct_items(facts: DrawingFact) -> list[BomItem]:
                 item_id=_new_id(),
                 cabinet_no=cabinet.cabinet_no,
                 material_name=cabinet.cabinet_type,
+                cabinet_name=cabinet.cabinet_name,
+                cabinet_type=cabinet.cabinet_type,
+                cabinet_specification=cabinet.dimension,
                 specification=cabinet.dimension or cabinet.rated_current,
                 unit="台",
                 quantity=cabinet.quantity,
@@ -51,6 +54,9 @@ def _direct_items(facts: DrawingFact) -> list[BomItem]:
                 item_id=_new_id(),
                 cabinet_no=cabinet.cabinet_no,
                 material_name=str(component.get("name")),
+                cabinet_name=cabinet.cabinet_name,
+                cabinet_type=cabinet.cabinet_type,
+                cabinet_specification=cabinet.dimension,
                 specification=component.get("specification") or component.get("model"),
                 unit="只",
                 quantity=component.get("quantity"),
@@ -70,6 +76,7 @@ def _facts_payload(facts: DrawingFact) -> dict[str, Any]:
         "cabinets": [
             {
                 "cabinet_no": item.cabinet_no,
+                "cabinet_name": item.cabinet_name,
                 "cabinet_type": item.cabinet_type,
                 "quantity": item.quantity,
                 "rated_current": item.rated_current,
@@ -100,10 +107,9 @@ def _inferred_items(
     if trace is not None:
         trace["inference_prompt"] = prompt
     try:
-        response = client.chat([{"role": "user", "content": prompt}])
+        response, data = client.chat_json([{"role": "user", "content": prompt}])
         if trace is not None:
             trace["inference_response"] = response
-        data = extract_json(response)
     except LlmError as exc:
         return [], [str(exc)]
     items: list[BomItem] = []
@@ -115,6 +121,9 @@ def _inferred_items(
             item_id=_new_id(),
             cabinet_no=str(raw.get("cabinet_no") or "项目级"),
             material_name=str(raw["material_name"]),
+            cabinet_name=raw.get("cabinet_name") or None,
+            cabinet_type=raw.get("cabinet_type") or None,
+            cabinet_specification=raw.get("cabinet_specification") or None,
             specification=raw.get("specification") or None,
             unit=str(raw.get("unit") or "项"),
             quantity=raw.get("quantity"),

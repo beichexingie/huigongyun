@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAD 图纸工作区</title>
+  <style>
+    :root { color-scheme: light; --ink:#17324d; --line:#dce5e7; --blue:#0a728c; --soft:#edf7f5; }
+    * { box-sizing:border-box; }
+    html,body { margin:0; width:100%; height:100%; overflow:hidden; font:14px/1.5 "Microsoft YaHei",sans-serif; color:var(--ink); background:#f4f7f7; }
+    .shell { display:grid; grid-template-columns:300px minmax(0,1fr); width:100%; height:100%; }
+    .side { padding:18px; overflow:auto; background:#fffdf9; border-right:1px solid var(--line); }
+    h1 { margin:0 0 4px; font-size:21px; } h2 { margin:22px 0 8px; font-size:16px; }
+    .muted { color:#708891; font-size:12px; word-break:break-all; }
+    .card { margin-top:12px; padding:12px; border-left:4px solid var(--blue); border-radius:8px; background:var(--soft); }
+    .status { display:inline-flex; align-items:center; gap:6px; margin-top:6px; padding:3px 9px; border-radius:999px; color:#166534; background:#dcfce7; font-size:12px; font-weight:700; }
+    .back { display:inline-block; margin-bottom:18px; color:#075d78; font-weight:700; text-decoration:none; }
+    .region-list { display:grid; gap:7px; }
+    .region-item { padding:8px 10px; border:1px solid var(--line); border-radius:7px; background:white; }
+    .viewer { min-width:0; height:100%; background:#111827; }
+    iframe { display:block; width:100%; height:100%; border:0; }
+    @media (max-width:760px) { .shell { grid-template-columns:220px minmax(0,1fr); } .side { padding:12px; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="side">
+      <a class="back" id="backToWorkbench" href="/">← 返回资料工作台</a>
+      <h1>CAD 图纸工作区</h1>
+      <div class="muted" id="projectText">正在读取项目...</div>
+      <div class="card"><strong id="drawingText">正在读取图纸...</strong><div class="status">✓ CAD Viewer 已准备</div></div>
+      <h2>当前阶段</h2>
+      <div class="region-list">
+        <div class="region-item">DWG / DXF 已准备</div>
+        <div class="region-item">人工框选 / 自动识别</div>
+        <div class="region-item">生成 PNG 与 Region Summary</div>
+        <div class="region-item">暂不进入 BOM / 报价</div>
+      </div>
+      <h2>操作说明</h2>
+      <div class="muted">右侧保留原 CAD Viewer 的布局、背景、选择、手工多框、自动识别和导出功能。完成区域处理后，可返回资料工作台。</div>
+    </aside>
+    <main class="viewer"><iframe id="cadFrame" title="CAD Viewer"></iframe></main>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const project = params.get('project') || '';
+    const drawing = params.get('drawing') || '';
+    const runId = params.get('runId') || '';
+    document.querySelector('#projectText').textContent = project || '未指定项目';
+    document.querySelector('#drawingText').textContent = drawing || '请在 CAD Viewer 中选择图纸';
+    const backParams = new URLSearchParams();
+    if (project) backParams.set('project', project);
+    document.querySelector('#backToWorkbench').href = backParams.toString() ? `/?${backParams.toString()}` : '/';
+    const viewer = new URL('/frontend/cad-viewer/packages/cad-simple-viewer-example/dist/index.html', location.origin);
+    if (project) viewer.searchParams.set('project', project);
+    if (drawing) viewer.searchParams.set('drawing', drawing);
+    if (runId) viewer.searchParams.set('runId', runId);
+    // CAD Viewer 会在第一次保存 Region 时提交实际使用的 runId。
+    // 这里不再预创建空目录，避免同一图纸出现“空 run + 实际 run”两个目录。
+    document.querySelector('#cadFrame').src = viewer.toString();
+  </script>
+</body>
+</html>

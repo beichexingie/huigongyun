@@ -4,8 +4,8 @@ import json
 from typing import Any
 
 from core.knowledge_base import KnowledgeBase
-from core.models import BomItem
-from services.llm_client import CompatibleChatClient, LlmError, extract_json
+from core.models import CabinetBom, BomItem
+from services.llm_client import CompatibleChatClient, LlmError
 
 
 PRICE_ESTIMATION_PROMPT = """
@@ -36,6 +36,15 @@ def _as_price(value: Any) -> float | None:
     if price < 0 or price > 10_000_000:
         return None
     return price
+
+
+def _effective_quantity(item: BomItem, cabinet_quantities: dict[str, float]) -> float | None:
+    if not isinstance(item.quantity, (int, float)):
+        return None
+    if item.quantity_scope == "project_total":
+        return float(item.quantity)
+    cabinet_quantity = cabinet_quantities.get(item.cabinet_id or "", 1.0)
+    return float(item.quantity) * cabinet_quantity
 
 
 # This is deliberately a small, transparent last-resort table rather than an
@@ -130,9 +139,8 @@ def _estimate_missing_prices(
     )
     trace = {"quote_prompt": prompt}
     try:
-        response = client.chat([{"role": "user", "content": prompt}])
+        response, data = client.chat_json([{"role": "user", "content": prompt}])
         trace["quote_response"] = response
-        data = extract_json(response)
     except (LlmError, ValueError, TypeError) as exc:
         return {}, [f"价格估算模型调用失败，将采用本地预算默认值: {exc}"], trace
     estimates: dict[str, dict[str, Any]] = {}
@@ -160,12 +168,14 @@ def build_quote(
     client: CompatibleChatClient | None,
     offline: bool,
     project_input: str,
+    cabinet_quantities: dict[str, float] | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, str]]:
     """Apply price priority and return a transparent project quote summary.
 
     Manual/local public observations are never overwritten.  Model values are a
     last-resort budget estimate and do not pretend to be a supplier quotation.
     """
+    cabinet_quantities = cabinet_quantities or {}
     direct_prices = 0
     for item in items:
         known = knowledge_base.price_for_item(item)
@@ -176,7 +186,8 @@ def build_quote(
         item.price_source = known["price_source"]
         item.price_confidence = known["price_confidence"]
         item.price_observed_at = known["observed_at"]
-        item.amount = item.unit_price * item.quantity if isinstance(item.quantity, (int, float)) else None
+        quantity = _effective_quantity(item, cabinet_quantities)
+        item.amount = item.unit_price * quantity if quantity is not None else None
         if item.price_type != "manual_override":
             item.needs_confirmation = True
         direct_prices += 1
@@ -197,7 +208,8 @@ def build_quote(
         item.price_source = estimate["price_source"]
         item.price_confidence = estimate["price_confidence"]
         item.price_observed_at = None
-        item.amount = item.unit_price * item.quantity if isinstance(item.quantity, (int, float)) else None
+        quantity = _effective_quantity(item, cabinet_quantities)
+        item.amount = item.unit_price * quantity if quantity is not None else None
         item.evidence = f"{item.evidence}; {estimate['reason']}"
         item.needs_confirmation = True
         estimated_prices += 1
@@ -215,7 +227,8 @@ def build_quote(
         item.price_source = "local_budget_default_table"
         item.price_confidence = 0.15
         item.price_observed_at = None
-        item.amount = round(price * float(item.quantity or 0), 2)
+        quantity = _effective_quantity(item, cabinet_quantities)
+        item.amount = round(price * quantity, 2) if quantity is not None else None
         item.evidence = f"{item.evidence}; 预算兜底单价：{reason}".strip("; ")
         item.needs_confirmation = True
         default_prices += 1
@@ -234,11 +247,18 @@ def build_quote(
         lines.append({
             "item_id": item.item_id,
             "cabinet_no": item.cabinet_no,
+            "cabinet_name": item.cabinet_name,
+            "cabinet_type": item.cabinet_type,
+            "cabinet_specification": item.cabinet_specification,
             "material_name": item.material_name,
             "specification": item.specification,
             "brand": item.brand,
             "unit": item.unit,
             "quantity": item.quantity,
+            "quantity_scope": item.quantity_scope,
+            "cabinet_quantity": cabinet_quantities.get(item.cabinet_id or "", 1.0),
+            "total_quantity": _effective_quantity(item, cabinet_quantities),
+            "evidence": item.evidence,
             "unit_price": item.unit_price,
             "amount": item.amount,
             "price_type": item.price_type or "pending_confirmation",
@@ -263,3 +283,44 @@ def build_quote(
         "lines": lines,
         "notice": "这是完整的初步预算报价：优先采用输入、公开表价和人工覆盖；其余由模型或本地预算默认值补齐。所有“预算暂定/预算默认”行均可直接人工修改，不能作为供应商正式报价或成本价。",
     }, errors, trace
+
+
+def build_cabinet_quote_summaries(
+    cabinets: list[CabinetBom],
+    items: list[BomItem],
+) -> list[dict[str, Any]]:
+    """Return one priced line per cabinet while keeping item BOM per cabinet."""
+    summaries: list[dict[str, Any]] = []
+    for cabinet in cabinets:
+        cabinet_items = [item for item in items if item.cabinet_id == cabinet.cabinet_id]
+        per_cabinet_total = 0.0
+        total_price = 0.0
+        has_price_gap = False
+        for item in cabinet_items:
+            if item.unit_price is None or not isinstance(item.quantity, (int, float)):
+                has_price_gap = True
+                continue
+            per_cabinet_total += float(item.unit_price) * float(item.quantity)
+            if item.amount is not None:
+                total_price += float(item.amount)
+            else:
+                has_price_gap = True
+        quantity = cabinet.cabinet_quantity
+        if quantity is None:
+            has_price_gap = True
+            quantity = 0.0
+        if not total_price and per_cabinet_total and quantity:
+            total_price = per_cabinet_total * float(quantity)
+        summaries.append({
+            "cabinet_id": cabinet.cabinet_id,
+            "cabinet_no": cabinet.cabinet_no,
+            "cabinet_name": cabinet.cabinet_name,
+            "cabinet_type": cabinet.cabinet_type,
+            "cabinet_specification": cabinet.cabinet_specification,
+            "cabinet_quantity": cabinet.cabinet_quantity,
+            "unit_price": round(per_cabinet_total, 2) if not has_price_gap else None,
+            "total_price": round(total_price, 2) if not has_price_gap else None,
+            "bom_item_count": len(cabinet_items),
+            "needs_confirmation": cabinet.needs_confirmation or has_price_gap,
+        })
+    return summaries

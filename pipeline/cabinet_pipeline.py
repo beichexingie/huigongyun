@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from core.knowledge_base import KnowledgeBase
-from core.models import BomItem
+from core.models import BomItem, bom_item_to_component_dict, bom_item_to_bom_dict
 from pipeline.cabinet_segmentation import CabinetCrop
 from pipeline.fact_extractor import VISION_PROMPT
 from services.llm_client import CompatibleChatClient, LlmError, extract_json, image_to_base64_data_url
@@ -116,7 +117,11 @@ E. 仅在原生描述明确体现相关需求时考虑
 只输出以下 JSON，不要输出任何其他内容：
 
 {
-  "cabinet_name": "从原生描述中提取；无法确定则为 null",
+  "cabinet_no": "图中明确标注的真实柜号；不得使用图片文件名、Region ID 或 Pxx_auto_xx 等内部编号；无法确定时为 待确认柜号",
+  "cabinet_name": "从原生描述中提取的柜体名称或用途；无法确定则为 null",
+  "cabinet_type": "柜型或系列，例如 BlokSeT、MNS、GGD；无法确定则为 null",
+  "cabinet_specification": "柜体尺寸、防护等级等柜体规格；无法确定则为 null",
+  "cabinet_quantity": 1,
   "items": [
     {
       "material_name": "材料名称，不能为空",
@@ -124,11 +129,7 @@ E. 仅在原生描述明确体现相关需求时考虑
       "unit": "台、只、条、套、米、个、项等；无法确定时使用 项",
       "quantity": 0,
       "brand": null,
-      "source_type": "drawing_direct 或 rule_inferred",
-      "selection_source": "input、drawing、model 或 database",
-      "evidence": "该材料来自图纸直接标注，或说明具体推断依据",
-      "confidence": 0.0,
-      "needs_confirmation": true
+      "evidence": "可选；仅在有明确图纸依据时输出"
     }
   ]
 }
@@ -138,6 +139,12 @@ E. 仅在原生描述明确体现相关需求时考虑
 ====================
 
 {project_input_context}
+
+====================
+CAD global auxiliary context. Use it only to supplement the current Region BOM; do not override explicit Region evidence.
+====================
+
+{cad_global_context}
 
 ====================
 八、本地知识库候选（最低优先级；只可补全缺失项，不可覆盖输入或图纸）
@@ -164,6 +171,9 @@ class CabinetResult:
     raw_description: str = ""
     bom: list[BomItem] | None = None
     error: str | None = None
+    cabinet_quantity: float | None = None
+    cabinet_type: str | None = None
+    cabinet_specification: str | None = None
 
 
 def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
@@ -180,14 +190,24 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
         result.append(BomItem(
             item_id=uuid.uuid4().hex[:10], cabinet_no=cabinet_no,
             material_name=str(raw["material_name"]), specification=raw.get("specification") or None,
+            cabinet_name=payload.get("cabinet_name") or None,
+            cabinet_type=payload.get("cabinet_type") or None,
+            cabinet_specification=payload.get("cabinet_specification") or None,
             unit=str(raw.get("unit") or DEFAULT_UNIT), quantity=raw.get("quantity"),
             brand=raw.get("brand") or None, source_type=source_type,
-            evidence=str(raw.get("evidence") or "No evidence provided."),
+            evidence=str(raw.get("evidence") or ""),
             confidence=float(raw.get("confidence", 0) or 0),
             needs_confirmation=bool(raw.get("needs_confirmation", source_type == "rule_inferred")),
             selection_source=selection_source,
         ))
     return result
+
+
+def _business_cabinet_no(value: Any) -> str:
+    cabinet_no = str(value or "").strip()
+    if not cabinet_no or re.fullmatch(r"P\d+_(?:auto_)?\d+_[A-Za-z0-9_\-]+", cabinet_no):
+        return "待确认柜号"
+    return cabinet_no
 
 
 def _response_payloads(response: str) -> list[dict[str, Any]]:
@@ -209,27 +229,30 @@ def _request_bom_json(
     text: CompatibleChatClient,
     prompt: str,
 ) -> tuple[str, list[str]]:
-    """Request BOM JSON and retry once with a compact repair instruction."""
+    """Request BOM JSON with two bounded repair retries for malformed model output."""
     errors: list[str] = []
-    try:
-        response = text.chat([{"role": "user", "content": prompt}])
-        if response and response.strip():
+    request_prompt = prompt
+    for attempt in range(1, 4):
+        try:
+            response = text.chat([{"role": "user", "content": request_prompt}])
+            if not response or not response.strip():
+                raise LlmError("模型响应为空")
             _response_payloads(response)
+            if attempt > 1:
+                errors.append(f"第 {attempt} 次请求返回有效 JSON")
             return response, errors
-        errors.append("首次文本模型响应为空")
-    except LlmError as exc:
-        errors.append(f"首次 BOM JSON 解析失败: {exc}")
-    repair_prompt = (
-        "请重新输出上一个任务的结果。只允许输出一个合法 JSON 对象，"
-        "不要 Markdown、不要解释、不要思考过程。若信息不足，items 使用空数组。"
-        "必须以 { 开始、以 } 结束。原任务如下：\n" + prompt
-    )
-    response = text.chat([{"role": "user", "content": repair_prompt}])
-    if not response or not response.strip():
-        raise LlmError("; ".join(errors + ["重试后模型响应仍为空"]))
-    _response_payloads(response)
-    errors.append("已使用 JSON 修复重试")
-    return response, errors
+        except (LlmError, ValueError, TypeError) as exc:
+            errors.append(f"第 {attempt} 次 BOM JSON 请求失败: {exc}")
+            if attempt == 3:
+                break
+            request_prompt = (
+                "上一次输出无法被系统解析。请重新完成下面的柜体 BOM 任务。"
+                "只允许输出一个合法 JSON 对象，不要 Markdown、不要说明、不要思考过程。"
+                "对象必须包含 cabinet_name 和 items；信息不足时 items 使用空数组；"
+                "输出必须以 { 开始、以 } 结束。原任务如下：\n"
+                + prompt
+            )
+    raise LlmError("；".join(errors))
 
 
 def _process_one(
@@ -239,14 +262,15 @@ def _process_one(
     offline: bool,
     output_dir: Path,
     project_input_context: str,
+    cad_global_context: str,
     knowledge_base: KnowledgeBase | None,
 ) -> list[CabinetResult]:
-    cabinet_no = f"P{crop.page_number:02d}_{crop.cabinet_id}"
-    cabinet_dir = output_dir / cabinet_no
+    source_id = f"P{crop.page_number:02d}_{crop.cabinet_id}"
+    cabinet_dir = output_dir / source_id
     cabinet_dir.mkdir(parents=True, exist_ok=True)
     image_path = cabinet_dir / "01_cabinet_crop.png"
     image_path.write_bytes(crop.image_path.read_bytes())
-    result = CabinetResult(cabinet_no, None, crop.page_number, str(image_path), crop.box, crop.strategy, bom=[])
+    result = CabinetResult("待确认柜号", None, crop.page_number, str(image_path), crop.box, crop.strategy, bom=[])
     try:
         if offline or not vision:
             raise RuntimeError("Multimodal model is unavailable.")
@@ -262,6 +286,7 @@ def _process_one(
         knowledge_context = knowledge_base.prompt_context(raw, project_input_context) if knowledge_base else "本地知识库未配置。"
         prompt = (BOM_INFERENCE_PROMPT
             .replace("{project_input_context}", project_input_context)
+            .replace("{cad_global_context}", cad_global_context or "No confirmed CAD global auxiliary context.")
             .replace("{knowledge_base_context}", knowledge_context)
             .replace("{raw_multimodal_description}", raw))
         (cabinet_dir / "03_bom_prompt.txt").write_text(prompt, encoding="utf-8")
@@ -274,7 +299,7 @@ def _process_one(
         payloads = _response_payloads(response)
         results: list[CabinetResult] = []
         for index, payload in enumerate(payloads, start=1):
-            item_no = cabinet_no if len(payloads) == 1 else f"{cabinet_no}_{index:02d}"
+            item_no = _business_cabinet_no(payload.get("cabinet_no"))
             cabinet_name = payload.get("cabinet_name")
             item_result = CabinetResult(
                 item_no,
@@ -285,8 +310,11 @@ def _process_one(
                 crop.strategy,
                 raw,
                 _items(item_no, payload),
+                cabinet_quantity=float(payload["cabinet_quantity"]) if isinstance(payload.get("cabinet_quantity"), (int, float)) else None,
+                cabinet_type=str(payload.get("cabinet_type") or "").strip() or None,
+                cabinet_specification=str(payload.get("cabinet_specification") or "").strip() or None,
             )
-            target_dir = cabinet_dir if len(payloads) == 1 else output_dir / item_no
+            target_dir = cabinet_dir if len(payloads) == 1 else output_dir / f"{source_id}_{index:02d}"
             target_dir.mkdir(parents=True, exist_ok=True)
             if len(payloads) > 1:
                 (target_dir / "01_cabinet_crop.png").write_bytes(image_path.read_bytes())
@@ -297,7 +325,10 @@ def _process_one(
                 json.dumps({
                     "cabinet_no": item_result.cabinet_no,
                     "cabinet_name": item_result.cabinet_name,
-                    "items": [asdict(item) for item in item_result.bom or []],
+                    "cabinet_type": payload.get("cabinet_type") or None,
+                    "cabinet_specification": payload.get("cabinet_specification") or None,
+                    "cabinet_quantity": item_result.cabinet_quantity,
+                    "items": [bom_item_to_component_dict(item) for item in item_result.bom or []],
                 }, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
@@ -323,13 +354,14 @@ def process_cabinets(
     workers: int,
     project_input_context: str = "",
     knowledge_base: KnowledgeBase | None = None,
+    cad_global_context: str = "",
 ) -> tuple[list[CabinetResult], list[BomItem], list[str]]:
     output_dir.mkdir(parents=True, exist_ok=True)
     results: list[CabinetResult] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = [pool.submit(
             _process_one, crop, vision, text, offline, output_dir,
-            project_input_context, knowledge_base,
+            project_input_context, cad_global_context, knowledge_base,
         ) for crop in crops]
         for future in as_completed(futures):
             results.extend(future.result())

@@ -2,19 +2,43 @@ __pycache__/
 *.py[cod]
 .env
 
-.huigongyun_data/
+.huigongyun_data/*
 !.huigongyun_data/
 !.huigongyun_data/knowledge_base/
 !.huigongyun_data/knowledge_base/*.json
 !.huigongyun_data/knowledge_base/README.md
 .huigongyun_data/knowledge_base/web_research_candidates.json
 .huigongyun_data/bom_reports/
+.huigongyun_data/project_runs/
+.huigongyun_data/cad_regions/
+.huigongyun_data/drawing_pages/
+.huigongyun_data/dwg_conversion/
 **/.tesscache/
+
+# Generated CAD and run artifacts.
+**/run_*/
+*.dxf
+*.dwg
 
 .DS_Store
 Thumbs.db
 
 *.log
+
+# Local CAD Viewer dependencies and Nx cache.
+**/node_modules/
+**/.pnpm/
+frontend/cad-viewer/.nx/
+# CAD Viewer runtime bundle is intentionally distributed with the project.
+!frontend/cad-viewer/packages/cad-simple-viewer-example/dist/
+!frontend/cad-viewer/packages/cad-simple-viewer-example/dist/**
+
+# Root-level temporary scripts, smoke-test payloads, and generated test output.
+/.tmp_*
+/.profile_payload.json
+/cad_test_*.log
+/*.out.log
+/*.err.log
 
 项目_用户上传_用户上传_20260804_213453
 项目A_IDC机房配电
