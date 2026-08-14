@@ -607,7 +607,13 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
             for cabinet in fused_cabinets
         ]
         write_audit_json(audit_dir, "cabinet_results.json", [asdict(item) for item in cabinet_results])
-        excel_path = export_project_bom(project, cabinet_results, audit_dir / "项目BOM.xlsx", quote=quote)
+        excel_path = export_project_bom(
+            project,
+            cabinet_results,
+            audit_dir / "项目BOM.xlsx",
+            quote=quote,
+            project_input_context=project_input,
+        )
         latest_excel_path = output_dir / "项目BOM.xlsx"
         if latest_excel_path.resolve() != excel_path.resolve():
             shutil.copy2(excel_path, latest_excel_path)
@@ -661,6 +667,7 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
             },
             artifacts={
                 "run_dir": str(output_dir),
+                "project_input_context": project_input,
                 "files": {
                     "项目BOM.xlsx": str(excel_path),
                     "constrained_bom.json": str(output_dir / "constrained_bom.json"),

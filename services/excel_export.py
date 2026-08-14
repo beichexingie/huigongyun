@@ -232,39 +232,6 @@ def _add_summary_sheet(workbook: Workbook, items: list[BomItem]) -> None:
     sheet.auto_filter.ref = f"A3:G{max(sheet.max_row, 3)}"
 
 
-def _add_cabinet_summary_sheet(workbook: Workbook, results: list[CabinetResult]) -> None:
-    sheet = workbook.create_sheet("柜体汇总")
-    headers = ["柜号", "柜体名称", "柜型", "柜体规格", "柜体数量(台)", "数量待确认", "柜内 BOM 项数"]
-    sheet.merge_cells("A1:G1")
-    sheet["A1"] = "项目柜体汇总（柜内物料数量按单台柜统计）"
-    sheet["A1"].fill = TITLE_FILL
-    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
-    sheet.append([])
-    sheet.append(headers)
-    for result in results:
-        sheet.append([
-            result.cabinet_no,
-            result.cabinet_name,
-            result.cabinet_type,
-            result.cabinet_specification,
-            result.cabinet_quantity,
-            "是" if result.cabinet_quantity is None else "否",
-            len(result.bom or []),
-        ])
-    for cell in sheet[3]:
-        cell.fill = HEADER_FILL
-        cell.font = Font(bold=True)
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = THIN_BORDER
-    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
-    for index, width in enumerate([18, 24, 18, 32, 16, 14, 16], start=1):
-        sheet.column_dimensions[get_column_letter(index)].width = width
-    sheet.freeze_panes = "A4"
-    sheet.auto_filter.ref = f"A3:G{max(sheet.max_row, 3)}"
-
-
 def _add_quote_sheet(workbook: Workbook, quote: dict | None) -> None:
     if not quote:
         return
@@ -376,9 +343,15 @@ def export_project_bom(
     project_input_context: str = "",
 ) -> Path:
     workbook = Workbook()
-    overview = workbook.active
     _add_project_summary_sheet(workbook, project, results, quote)
-    existing_sheets = {overview.title}
+    # Keep the export self-contained: the overview alone is not enough for
+    # procurement review.  These sheets were present on one branch but were
+    # accidentally omitted from the merged export path.
+    all_items = [item for result in results for item in (result.bom or [])]
+    _add_cabinet_summary_sheet(workbook, results, project_input_context)
+    _add_summary_sheet(workbook, all_items)
+    _add_quote_sheet(workbook, quote)
+    existing_sheets = set(workbook.sheetnames)
     for result in results:
         name = result.cabinet_name or result.cabinet_no
         items = result.bom or []
