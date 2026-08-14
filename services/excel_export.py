@@ -12,9 +12,8 @@ from pipeline.cabinet_pipeline import CabinetResult
 
 
 BOM_HEADERS = [
-    "柜体名称", "柜号", "物料名称", "规格型号", "单位", "数量", "品牌", "来源类型",
-    "选型来源", "产品目录ID", "证据", "置信度", "单价(元)", "金额(元)", "价格类型",
-    "价格来源", "报价日期", "待人工确认",
+    "柜号", "柜体名称", "柜型", "柜体规格", "物料名称", "规格型号", "单位", "数量", "品牌",
+    "证据", "单价(元)", "金额(元)", "价格类型", "价格来源", "报价日期",
 ]
 TITLE_FILL = PatternFill("solid", fgColor="1F4E78")
 HEADER_FILL = PatternFill("solid", fgColor="D9EAF7")
@@ -79,28 +78,94 @@ def _safe_sheet_name(value: str, existing: set[str]) -> str:
     return candidate
 
 
-def _append_bom_rows(sheet, cabinet_name: str, cabinet_no: str, items: list[BomItem]) -> None:
+def _append_bom_rows(sheet, cabinet_name: str, cabinet_no: str, items: list[BomItem]) -> float:
+    per_cabinet_total = 0.0
     for item in items:
+        item_amount = None
+        if item.unit_price is not None and isinstance(item.quantity, (int, float)):
+            item_amount = round(float(item.unit_price) * float(item.quantity), 2)
+            per_cabinet_total += item_amount
         sheet.append([
-            cabinet_name,
             item.cabinet_no or cabinet_no,
+            item.cabinet_name or cabinet_name,
+            item.cabinet_type,
+            item.cabinet_specification,
             item.material_name,
             _display_specification(item.specification, item.material_name),
             item.unit,
             item.quantity,
-            _display_brand(item.brand),
-            item.source_type,
-            item.selection_source,
-            item.product_id,
+            item.brand,
             item.evidence,
-            item.confidence,
             item.unit_price,
-            item.amount,
+            item_amount,
             item.price_type,
             item.price_source,
             item.price_observed_at,
-            "是" if item.needs_confirmation else "否",
         ])
+    return round(per_cabinet_total, 2)
+
+
+def _append_cabinet_total(sheet, total: float) -> None:
+    row = sheet.max_row + 2
+    sheet.cell(row, 1, "单台柜体 BOM 总价")
+    sheet.cell(row, 12, total)
+    sheet.cell(row, 1).font = Font(bold=True)
+    sheet.cell(row, 12).font = Font(bold=True)
+    sheet.cell(row, 12).number_format = '#,##0.00'
+
+
+def _add_project_summary_sheet(workbook: Workbook, project: str, results: list[CabinetResult], quote: dict | None) -> None:
+    sheet = workbook.active
+    sheet.title = "项目汇总"
+    headers = ["柜号", "柜体名称", "柜型", "柜体规格", "柜体数量(台)", "单台柜体报价(元)", "柜体总价(元)", "待确认"]
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    sheet["A1"] = f"项目整柜报价汇总 - {project}"
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet.append([])
+    sheet.append(headers)
+    summary_rows = quote.get("cabinet_summaries", []) if isinstance(quote, dict) else []
+    summary_by_no = {str(row.get("cabinet_no") or ""): row for row in summary_rows if isinstance(row, dict)}
+    project_total = 0.0
+    has_pending = False
+    for result in results:
+        summary = summary_by_no.get(result.cabinet_no, {})
+        unit_price = summary.get("unit_price")
+        total_price = summary.get("total_price")
+        pending = bool(summary.get("needs_confirmation", False))
+        if isinstance(total_price, (int, float)):
+            project_total += float(total_price)
+        else:
+            has_pending = True
+        sheet.append([
+            result.cabinet_no,
+            result.cabinet_name,
+            result.cabinet_type,
+            result.cabinet_specification,
+            result.cabinet_quantity,
+            unit_price,
+            total_price,
+            "是" if pending else "否",
+        ])
+    total_row = sheet.max_row + 2
+    sheet.cell(total_row, 1, "项目整柜报价合计")
+    sheet.cell(total_row, 7, None if has_pending else round(project_total, 2))
+    sheet.cell(total_row, 1).font = Font(bold=True)
+    sheet.cell(total_row, 7).font = Font(bold=True)
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+        for index in (6, 7):
+            row[index - 1].number_format = '#,##0.00'
+    for index, width in enumerate([18, 24, 18, 32, 16, 18, 18, 12], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:H{max(3, total_row - 2)}"
 
 
 def _style_bom_sheet(sheet, title: str) -> None:
@@ -119,12 +184,9 @@ def _style_bom_sheet(sheet, title: str) -> None:
     for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
-        confidence = row[11]
-        if isinstance(confidence.value, (int, float)):
-            confidence.number_format = "0%"
-        for index in (13, 14):
+        for index in (11, 12):
             row[index - 1].number_format = '#,##0.00'
-    widths = [22, 18, 22, 38, 10, 10, 16, 16, 14, 20, 68, 12, 14, 16, 18, 28, 14, 14]
+    widths = [18, 22, 16, 28, 22, 38, 10, 10, 16, 68, 14, 16, 18, 28, 14]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A4"
@@ -165,6 +227,39 @@ def _add_summary_sheet(workbook: Workbook, items: list[BomItem]) -> None:
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
     for index, width in enumerate([24, 40, 10, 18, 12, 14, 14], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:G{max(sheet.max_row, 3)}"
+
+
+def _add_cabinet_summary_sheet(workbook: Workbook, results: list[CabinetResult]) -> None:
+    sheet = workbook.create_sheet("柜体汇总")
+    headers = ["柜号", "柜体名称", "柜型", "柜体规格", "柜体数量(台)", "数量待确认", "柜内 BOM 项数"]
+    sheet.merge_cells("A1:G1")
+    sheet["A1"] = "项目柜体汇总（柜内物料数量按单台柜统计）"
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet.append([])
+    sheet.append(headers)
+    for result in results:
+        sheet.append([
+            result.cabinet_no,
+            result.cabinet_name,
+            result.cabinet_type,
+            result.cabinet_specification,
+            result.cabinet_quantity,
+            "是" if result.cabinet_quantity is None else "否",
+            len(result.bom or []),
+        ])
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    for index, width in enumerate([18, 24, 18, 32, 16, 14, 16], start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A4"
     sheet.auto_filter.ref = f"A3:G{max(sheet.max_row, 3)}"
@@ -282,21 +377,15 @@ def export_project_bom(
 ) -> Path:
     workbook = Workbook()
     overview = workbook.active
-    overview.title = "项目汇总"
-    _style_bom_sheet(overview, f"项目 BOM - {project}")
-    all_items: list[BomItem] = []
+    _add_project_summary_sheet(workbook, project, results, quote)
     existing_sheets = {overview.title}
     for result in results:
         name = result.cabinet_name or result.cabinet_no
         items = result.bom or []
-        all_items.extend(items)
-        _append_bom_rows(overview, name, result.cabinet_no, items)
         sheet = workbook.create_sheet(_safe_sheet_name(name, existing_sheets))
         _style_bom_sheet(sheet, f"柜体 BOM - {name}（{result.cabinet_no}）")
-        _append_bom_rows(sheet, name, result.cabinet_no, items)
-    _add_summary_sheet(workbook, all_items)
-    _add_cabinet_summary_sheet(workbook, results, project_input_context)
-    _add_quote_sheet(workbook, quote)
+        per_cabinet_total = _append_bom_rows(sheet, name, result.cabinet_no, items)
+        _append_cabinet_total(sheet, per_cabinet_total)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output_path)
     return output_path

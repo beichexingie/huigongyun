@@ -45,9 +45,11 @@ class Settings:
     multimodal_max_tokens: int = 16384
     text_llm_max_tokens: int = 8192
     text_llm_reasoning_effort: str = ""
-    text_llm_thinking: str = "enabled"
+    text_llm_thinking: str = ""
     text_llm_json_mode: bool = True
     cabinet_parallel_workers: int = 4
+    oda_file_converter: str = ""
+    oda_file_converter_timeout: int = 300
     serper_api_key: str = ""
     serper_api_url: str = "https://google.serper.dev/search"
     serper_num_results: int = 5
@@ -87,9 +89,11 @@ class Settings:
             multimodal_max_tokens=int(get("MULTIMODAL_MAX_TOKENS", "16384")),
             text_llm_max_tokens=int(get("TEXT_LLM_MAX_TOKENS", "8192")),
             text_llm_reasoning_effort=get("TEXT_LLM_REASONING_EFFORT", "").strip().lower(),
-            text_llm_thinking=get("TEXT_LLM_THINKING", "enabled").strip().lower(),
+            text_llm_thinking=get("TEXT_LLM_THINKING", "").strip().lower(),
             text_llm_json_mode=get("TEXT_LLM_JSON_MODE", "true").lower() in {"1", "true", "yes", "on"},
             cabinet_parallel_workers=int(get("CABINET_PARALLEL_WORKERS", "4")),
+            oda_file_converter=get("ODA_FILE_CONVERTER", ""),
+            oda_file_converter_timeout=int(get("ODA_FILE_CONVERTER_TIMEOUT", "300")),
             serper_api_key=get("SERPER_API_KEY", ""),
             serper_api_url=get("SERPER_API_URL", "https://google.serper.dev/search"),
             serper_num_results=max(1, min(int(get("SERPER_NUM_RESULTS", "5")), 10)),

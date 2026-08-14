@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from core.knowledge_base import KnowledgeBase
-from core.models import BomItem
+from core.models import BomItem, bom_item_to_component_dict, bom_item_to_bom_dict
 from pipeline.cabinet_segmentation import CabinetCrop
 from pipeline.fact_extractor import VISION_PROMPT
 from services.llm_client import CompatibleChatClient, LlmError, extract_json, image_to_base64_data_url
@@ -120,20 +120,19 @@ E. 仅在原生描述明确体现相关需求时考虑
 只输出以下 JSON，不要输出任何其他内容：
 
 {
-  "cabinet_name": "从原生描述中提取；无法确定则为 null",
+  "cabinet_no": "图中明确标注的真实柜号；不得使用图片文件名、Region ID 或 Pxx_auto_xx 等内部编号；无法确定时为 待确认柜号",
+  "cabinet_name": "从原生描述中提取的柜体名称或用途；无法确定则为 null",
+  "cabinet_type": "柜型或系列，例如 BlokSeT、MNS、GGD；无法确定则为 null",
+  "cabinet_specification": "柜体尺寸、防护等级等柜体规格；无法确定则为 null",
+  "cabinet_quantity": 1,
   "items": [
     {
       "material_name": "材料名称，不能为空",
       "specification": "规格、型号、电流、极数、尺寸等；无法确定为 null",
       "unit": "台、只、条、套、米、个、项等；无法确定时使用 项",
       "quantity": 0,
-      "brand": "单一真实品牌，不能为空",
-      "source_type": "drawing_direct 或 rule_inferred",
-      "selection_source": "input、drawing、model 或 database",
-      "evidence": "该材料来自图纸直接标注，或说明具体推断依据",
-      "confidence": 0.0,
-      "needs_confirmation": true
-      ,"procurement_scope": "new_purchase、replacement、addition、reuse、removal 之一"
+      "brand": null,
+      "evidence": "可选；仅在有明确图纸依据时输出"
     }
   ]
 }
@@ -143,6 +142,12 @@ E. 仅在原生描述明确体现相关需求时考虑
 ====================
 
 {project_input_context}
+
+====================
+CAD global auxiliary context. Use it only to supplement the current Region BOM; do not override explicit Region evidence.
+====================
+
+{cad_global_context}
 
 ====================
 八、本地知识库候选（最低优先级；只可补全缺失项，不可覆盖输入或图纸）
@@ -169,6 +174,9 @@ class CabinetResult:
     raw_description: str = ""
     bom: list[BomItem] | None = None
     error: str | None = None
+    cabinet_quantity: float | None = None
+    cabinet_type: str | None = None
+    cabinet_specification: str | None = None
 
 
 def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
@@ -185,9 +193,12 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
         result.append(BomItem(
             item_id=uuid.uuid4().hex[:10], cabinet_no=cabinet_no,
             material_name=str(raw["material_name"]), specification=raw.get("specification") or None,
+            cabinet_name=payload.get("cabinet_name") or None,
+            cabinet_type=payload.get("cabinet_type") or None,
+            cabinet_specification=payload.get("cabinet_specification") or None,
             unit=str(raw.get("unit") or DEFAULT_UNIT), quantity=raw.get("quantity"),
             brand=raw.get("brand") or None, source_type=source_type,
-            evidence=str(raw.get("evidence") or "No evidence provided."),
+            evidence=str(raw.get("evidence") or ""),
             confidence=float(raw.get("confidence", 0) or 0),
             needs_confirmation=bool(raw.get("needs_confirmation", source_type == "rule_inferred")),
             selection_source=selection_source,
@@ -196,418 +207,11 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
     return result
 
 
-_CHANGE_WORDS = ("本期更换", "仅更换", "更换为", "本期新增", "仅新增", "改造", "利旧", "保留", "拆除")
-
-
-def _change_scope(raw: str) -> bool:
-    return any(word in raw for word in _CHANGE_WORDS)
-
-
-def _normal_rating(value: str) -> str:
-    return re.sub(r"\s+", "", value or "").upper()
-
-
-def _replacement_ratings(raw: str) -> set[str]:
-    """Return only ratings explicitly appearing after ``更换为``."""
-    return {
-        _normal_rating(value)
-        for value in re.findall(
-            r"(?:本期|仅)?更换为\s*(\d{1,4}\s*A\s*/\s*\d\s*P)",
-            raw,
-            re.IGNORECASE,
-        )
-    }
-
-
-def _item_ratings(item: BomItem) -> set[str]:
-    # Specification is the authoritative rating for the row.  Evidence can
-    # mention both old and new ratings, so using it here would let an old row
-    # masquerade as the replacement target.
-    return {
-        _normal_rating(value)
-        for value in re.findall(
-            r"\d{1,4}\s*A\s*/\s*\d\s*P",
-            item.specification or "",
-            re.IGNORECASE,
-        )
-    }
-
-
-def _replacement_quantity(raw: str, rating: str | None = None) -> int | None:
-    """Extract an explicit replacement count or numbered circuit span."""
-    compact = re.sub(r"\s+", "", raw)
-    escaped_rating = re.escape(_normal_rating(rating or "")) if rating else r"\d{1,4}A/\dP"
-    # A replacement note often has a dedicated subsection whose quantity is
-    # explicit (for example ``待更换出线回路元器件 - 数量：4组``).  Read that
-    # before any generic number pattern so ``160A/3P`` can never become 160.
-    section_count = re.search(
-        r"(?:待更换|本期更换|更换)出线(?:回路)?元器件.{0,220}?"
-        r"(?:数量|共|涉及)\s*[：:]?\s*(\d+)\s*(?:组|个|台|只|回路|回)?",
-        compact,
-        re.IGNORECASE,
-    )
-    if section_count:
-        quantity = int(section_count.group(1))
-        if 0 < quantity < 1000:
-            return quantity
-    explicit_count = re.search(
-        rf"(?:涉及|共|数量)\s*[：:]?\s*(\d+)\s*(?:组|个|台|只|回路|回)"
-        rf"[^。\n]{{0,120}}?(?:本期|仅)?更换为{escaped_rating}",
-        compact,
-        re.IGNORECASE,
-    )
-    if explicit_count:
-        quantity = int(explicit_count.group(1))
-        if 0 < quantity < 1000:
-            return quantity
-    # When the drawing lists the affected circuits instead of a summary
-    # quantity, count unique circuit labels in the replacement block.  The
-    # project-A UPS sheets explicitly show M/N/O/P, hence four replacements
-    # per screen.  This is deliberately restricted to letter-column circuit
-    # labels and never scans bare electrical ratings.
-    if re.search(r"(?:本期|仅)?更换为" + escaped_rating, compact, re.IGNORECASE):
-        circuits = re.findall(r"(?<![A-Za-z])([A-Z])列\d+路", raw, re.IGNORECASE)
-        unique = {re.sub(r"\s+", "", value).upper() for value in circuits}
-        if unique:
-            # Prefer the four explicitly changed M/N/O/P circuits when they
-            # are present; otherwise use the unique labels found in context.
-            changed = {value for value in unique if value[:1] in {"M", "N", "O", "P"}}
-            quantity = len(changed or unique)
-            if 0 < quantity < 1000:
-                return quantity
-    # Most retrofit drawings attach the note to a column/row, e.g.
-    # ``左列全部8个出线回路……本期更换为250A/3P``.  This is the strongest
-    # quantity evidence and must be checked before generic number patterns.
-    explicit_scope_patterns = (
-        rf"(?:左|右|上|下)列(?:全部|共)?(\d+)(?:个|台|只|回路|回)?[^。\n]{{0,160}}(?:本期|仅)?更换为{escaped_rating}",
-        rf"(?:本期|仅)?更换为{escaped_rating}[^。\n]{{0,160}}?(?:左|右|上|下)列(?:全部|共)?(\d+)(?:个|台|只|回路|回)?",
-        rf"(?:全部|共)(\d+)(?:个|台|只|回路|回)?[^。\n]{{0,160}}(?:本期|仅)?更换为{escaped_rating}",
-    )
-    for pattern in explicit_scope_patterns:
-        match = re.search(pattern, compact, re.IGNORECASE)
-        if match:
-            quantity = int(match.group(1))
-            if 0 < quantity < 1000:
-                return quantity
-    patterns = (
-        rf"(?:左|右|上|下)?(?:列|组|排)?(?:全部|共)?\s*(\d+)\s*(?:个|台|只|回路|回)?[^。\n]{{0,80}}(?:本期|仅)?更换为{escaped_rating}",
-        rf"(?:本期|仅)?更换为{escaped_rating}[^。\n]{{0,100}}?(?:全部|共)\s*(\d+)\s*(?:个|台|只|回路|回)?",
-        rf"(?:第)?(\d+)\s*[-~～—至]\s*(\d+)(?:台|个|只|回|路)?[^。\n]{{0,100}}(?:本期|仅)?更换为{escaped_rating}",
-        rf"(?:本期|仅)?更换为{escaped_rating}[^。\n]{{0,100}}?(?:第)?(\d+)\s*[-~～—至]\s*(\d+)(?:台|个|只|回|路)?",
-    )
-    for pattern in patterns:
-        match = re.search(pattern, compact, re.IGNORECASE)
-        if match:
-            values = [int(value) for value in match.groups() if value]
-            if len(values) == 1:
-                return values[0] if 0 < values[0] < 1000 else None
-            start, end = values
-            if 0 < start <= end and end - start < 1000:
-                return end - start + 1
-    count_patterns = (
-        rf"(?:数量[：:]?)?(\d+)\s*(?:个|台|只|回|路)[^。\n]{{0,120}}(?:本期|仅)?更换为{escaped_rating}",
-        rf"(?:本期|仅)?更换为{escaped_rating}[^。\n]{{0,120}}?(\d+)\s*(?:个|台|只|回|路)",
-    )
-    for pattern in count_patterns:
-        count_match = re.search(pattern, compact, re.IGNORECASE)
-        if count_match:
-            quantity = int(count_match.group(1))
-            if 0 < quantity < 1000:
-                return quantity
-    return None
-
-
-def _is_explicit_change_item(item: BomItem, raw: str) -> bool:
-    text = f"{item.material_name} {item.specification or ''} {item.evidence}".casefold()
-    addition = any(word in text for word in ("本期新增", "仅新增", "新增采购", "新增"))
-    # Rows explaining what remains after a change (e.g. "原160A保留4台")
-    # are background facts, not purchase lines.  The text model occasionally
-    # labels these rows ``replacement`` merely because the surrounding region
-    # contains a replacement note; that label is not trusted on its own.
-    retained = any(word in text for word in (
-        "保留", "利旧", "不更换", "原有不变", "维持原状", "继续使用",
-        "无需更换", "不列入采购", "不另列采购", "其余仍为", "其余保持",
-    ))
-    if retained:
-        return False
-    if addition:
-        return True
-
-    positive = any(word in text for word in ("本期更换", "仅更换", "更换为"))
-    target_ratings = _replacement_ratings(raw)
-    row_ratings = _item_ratings(item)
-    if target_ratings and row_ratings:
-        # A partial retrofit can describe both old 160A and new 250A rows.
-        # Only the row whose own specification equals the explicit target is
-        # purchasable, regardless of the model-provided procurement_scope.
-        return bool(target_ratings & row_ratings)
-    return positive
-
-
-def _apply_procurement_scope(items: list[BomItem], raw: str) -> list[BomItem]:
-    """Reduce retrofit drawings to the explicitly purchased change set."""
-    if not _change_scope(raw):
-        return items
-    selected: list[BomItem] = []
-    for item in items:
-        if not _is_explicit_change_item(item, raw):
-            continue
-        item.procurement_scope = "addition" if "新增" in f"{item.specification or ''} {item.evidence}" else "replacement"
-        if item.procurement_scope == "replacement":
-            explicit_quantity = _replacement_quantity(raw, item.specification)
-            if explicit_quantity is not None and item.quantity != explicit_quantity:
-                item.quantity = explicit_quantity
-                item.evidence = (
-                    f"{item.evidence}; 按图纸明确的更换回路编号/数量核定为 {explicit_quantity}。"
-                ).strip("; ")
-        item.needs_confirmation = item.needs_confirmation or not item.specification
-        selected.append(item)
-    # If the text model saw the change note but failed to associate it with a
-    # row, recover only a tightly worded ``更换为 <rating>`` breaker fact from
-    # the vision description.  This is far safer than returning a full cabinet.
-    if not selected:
-        replacements = re.findall(r"(?:本期|仅)?更换为\s*(\d{1,4}A\s*/\s*\dP)", raw, re.IGNORECASE)
-        if replacements:
-            quantity = _replacement_quantity(raw, replacements[0]) or 1
-            selected.append(BomItem(
-                item_id=uuid.uuid4().hex[:10],
-                cabinet_no=items[0].cabinet_no if items else "变更区域",
-                material_name="出线断路器（本期更换）",
-                specification=replacements[0].replace(" ", ""),
-                unit="只",
-                quantity=quantity,
-                source_type="drawing_direct",
-                evidence=f"图纸明确标注本期更换为 {replacements[0]}；旧设备不进入采购报价。",
-                confidence=0.72,
-                needs_confirmation=True,
-                selection_source="drawing",
-                procurement_scope="replacement",
-            ))
-    return selected
-
-
-def _ensure_raw_coverage(items: list[BomItem], raw: str, cabinet_no: str) -> list[BomItem]:
-    """Preserve a small set of facts explicitly present in vision text.
-
-    This is not a second inference engine.  It only protects the case where a
-    model emits a very short BOM and omits a material it just described as
-    visible in the drawing.  The added line remains clearly marked for
-    confirmation and lets the local, deterministic busbar accessories apply.
-    """
-    # Retrofit/partial-replacement drawings are intentionally *not* completed
-    # into a new cabinet BOM.  The model output is filtered to explicit change
-    # items by _apply_procurement_scope instead.
-    if _change_scope(raw):
-        return _apply_procurement_scope(items, raw)
-    normalized = raw.casefold()
-    negative_busbar = re.search(
-        r"(?:母排|母线)[^。\n]{0,24}(?:未明确|未标注|没有|无|不明确|未表示)",
-        normalized,
-    )
-    has_busbar_fact = ("母排" in normalized or "母线" in normalized) and not negative_busbar
-    has_busbar_item = any("母排" in item.material_name or "母线" in item.material_name for item in items)
-    if has_busbar_fact and not has_busbar_item:
-        items.append(BomItem(
-            item_id=uuid.uuid4().hex[:10],
-            cabinet_no=cabinet_no,
-            material_name="柜内母排（图示）",
-            specification=None,
-            unit="项",
-            quantity=1,
-            source_type="drawing_direct",
-            evidence="视觉原生描述明确记录柜内母排/母线，但文本 BOM 未列出；已保留为图纸直接待确认项。",
-            confidence=0.75,
-            needs_confirmation=True,
-            selection_source="drawing",
-        ))
-    # Preserve an explicitly named cabinet even when the text model focused
-    # only on its switches.  The title is evidence; dimensions remain unknown.
-    has_cabinet = any("柜体" in item.material_name or "配电屏" in item.material_name for item in items)
-    title_match = re.search(r"【柜体/区域\s*\d+\s*[：:]\s*([^】\r\n]+)", raw)
-    if title_match and not has_cabinet:
-        title = title_match.group(1).strip()
-        items.insert(0, BomItem(
-            item_id=uuid.uuid4().hex[:10],
-            cabinet_no=cabinet_no,
-            material_name=title or "配电柜体",
-            specification="按图纸柜体结构核定",
-            unit="台",
-            quantity=1,
-            source_type="drawing_direct",
-            evidence=f"图纸区域标题明确为：{title or '配电柜体'}；模型未列出，已保留待确认。",
-            confidence=0.72,
-            needs_confirmation=True,
-            selection_source="drawing",
-        ))
-    # Count explicit panel circuits and make sure a short model response did
-    # not silently drop the main outgoing breaker quantity.  We do not invent
-    # a rating: the first rating visible in the region is retained.
-    circuit_match = re.search(r"出线开关共\s*(\d+)\s*个", raw)
-    if circuit_match:
-        expected = int(circuit_match.group(1))
-        breaker_rows = [item for item in items if "断路器" in item.material_name or "开关" in item.material_name]
-        current = sum(float(item.quantity) for item in breaker_rows if isinstance(item.quantity, (int, float)))
-        if current < expected:
-            # Keep the count auditable without assigning a rating to circuits
-            # whose visible value may belong to a different group.
-            specification = "按图纸回路额定值核定"
-            items.append(BomItem(
-                item_id=uuid.uuid4().hex[:10],
-                cabinet_no=cabinet_no,
-                material_name="出线断路器（数量补足）",
-                specification=specification,
-                unit="个",
-                quantity=expected - current,
-                source_type="drawing_direct",
-                evidence=f"原生描述明确出线开关共{expected}个，模型只输出{int(current)}个，已补足差额。",
-                confidence=0.68,
-                needs_confirmation=True,
-                selection_source="drawing",
-            ))
-    return items
-
-
-def _normal_cabinet_name(value: str) -> str:
-    value = re.sub(r"[（(].*?[）)]", "", value or "")
-    value = re.sub(r"(?:东|西|南|北|一|二|三|四|五|六|七|八|九|十)[侧区]?$", "", value.strip())
-    return value.strip()
-
-
-def _is_column_head_section(result: CabinetResult) -> bool:
-    """Whether a result is one A/B section of a single column-head cabinet."""
-    name = result.cabinet_name or ""
-    raw = result.raw_description or ""
-    return (
-        "列头柜" in name
-        and bool(re.search(r"(?:区域名称|区域)\s*[：:]?\s*[AB]路", raw, re.IGNORECASE))
-        and "物理隔断" in raw
-    )
-
-
-def _merge_shared_column_head_sections(results: list[CabinetResult]) -> list[CabinetResult]:
-    """Charge shared enclosure hardware once for A/B sections of one cabinet.
-
-    A vision crop can be intentionally split into A路/B路 so their circuits
-    are inferred independently.  The drawing's *single* cabinet structure
-    (frame, doors, base and physical partition) must however remain one BOM
-    line, not be charged once per electrical section.  This helper merges only
-    groups where the source itself identifies A/B sections and a physical
-    partition; it does not rely on reference quotation quantities.
-    """
-    grouped: dict[tuple[int, tuple[int, int, int, int]], list[CabinetResult]] = {}
-    for result in results:
-        if _is_column_head_section(result):
-            grouped.setdefault((result.page_number, tuple(result.crop_box)), []).append(result)
-
-    merged_away: set[str] = set()
-    for group in grouped.values():
-        if len(group) != 2:
-            continue
-        first = next((item for item in group if re.search(r"[AＡ]路", item.cabinet_name or "")), group[0])
-        shared_items: list[BomItem] = []
-        for result in group:
-            retained_items: list[BomItem] = []
-            for item in result.bom or []:
-                name = item.material_name.casefold()
-                if any(token in name for token in ("柜体", "机架", "双扇门", "底座", "物理隔断")):
-                    shared_items.append(item)
-                else:
-                    retained_items.append(item)
-            result.bom = retained_items
-        if not shared_items:
-            continue
-        preferred = next((item for item in shared_items if "物理隔断" in item.material_name), None)
-        structural = [item for item in shared_items if item is not preferred]
-        # Preserve one each of physical partition and enclosure.  Use the
-        # fuller evidence row when model wording differs between A and B.
-        keep: list[BomItem] = []
-        for candidates in (
-            [item for item in structural if any(token in item.material_name for token in ("柜体", "机架"))],
-            [preferred] if preferred else [],
-        ):
-            if not candidates:
-                continue
-            item = max(candidates, key=lambda value: len(value.evidence or ""))
-            item.cabinet_no = first.cabinet_no
-            item.evidence = (
-                f"{item.evidence}; 图纸将 A/B 路画在同一交流列头柜内，"
-                "共享柜体结构/物理隔断仅计一次。"
-            ).strip("; ")
-            keep.append(item)
-        first.bom = keep + (first.bom or [])
-        first.cabinet_name = "交流列头柜（A/B路）"
-        for result in group:
-            if result is not first:
-                merged_away.add(result.cabinet_no)
-                for item in result.bom or []:
-                    item.cabinet_no = first.cabinet_no
-                    first.bom.append(item)
-    return [result for result in results if result.cabinet_no not in merged_away]
-
-
-def _cabinet_quantity_hints(project_input_context: str) -> dict[str, float]:
-    """Extract explicit cabinet aggregate quantities from project input only.
-
-    This intentionally refuses to learn from reference outputs: such files are
-    test/calibration data.  Accepted text must itself contain a cabinet/panel
-    name plus an explicit ``×N``/``数量 N`` expression.
-    """
-    hints: dict[str, float] = {}
-    # Work line by line so a preceding filename/header cannot become part of
-    # the cabinet name.  Capture the nearest cabinet noun before the quantity.
-    patterns = (
-        r"([^|：:\r\n]{1,24}?(?:柜|屏|箱))\s*[×xX*]\s*(\d+(?:\.\d+)?)",
-        r"([^|：:\r\n]{1,24}?(?:柜|屏|箱))\s*(?:数量|台数)\s*[：:]?\s*(\d+(?:\.\d+)?)",
-    )
-    for line in project_input_context.splitlines():
-        for pattern in patterns:
-            match = re.search(pattern, line)
-            if not match:
-                continue
-            name = _normal_cabinet_name(match.group(1).strip(" -；;，,"))
-            try:
-                quantity = float(match.group(2))
-            except ValueError:
-                continue
-            if name and 0 < quantity <= 10_000:
-                hints[name] = quantity
-    return hints
-
-
-def _apply_project_quantity_hints(
-    results: list[CabinetResult], project_input_context: str,
-) -> None:
-    """Scale same-type cabinet instances to an explicit project total.
-
-    If two drawing regions both describe a column-head cabinet and the input
-    states ``列头柜×4``, each region receives a factor of 2, not 4.  Thus the
-    aggregate remains exactly four cabinets.
-    """
-    hints = _cabinet_quantity_hints(project_input_context)
-    if not hints:
-        return
-    for hint_name, target_total in hints.items():
-        matched = [
-            result for result in results
-            if result.cabinet_name and (
-                hint_name in _normal_cabinet_name(result.cabinet_name)
-                or _normal_cabinet_name(result.cabinet_name) in hint_name
-            )
-        ]
-        if not matched:
-            continue
-        factor = target_total / len(matched)
-        if factor == 1:
-            continue
-        for result in matched:
-            for item in result.bom or []:
-                if isinstance(item.quantity, (int, float)) and item.quantity >= 0:
-                    item.quantity = float(item.quantity) * factor
-                item.needs_confirmation = True
-                item.evidence = (
-                    f"{item.evidence}; 项目输入明确 {hint_name} 总数量为 {target_total:g}，"
-                    f"当前识别到{len(matched)}个同类柜实例，随柜材料按系数{factor:g}放大。"
-                ).strip("; ")
+def _business_cabinet_no(value: Any) -> str:
+    cabinet_no = str(value or "").strip()
+    if not cabinet_no or re.fullmatch(r"P\d+_(?:auto_)?\d+_[A-Za-z0-9_\-]+", cabinet_no):
+        return "待确认柜号"
+    return cabinet_no
 
 
 def _response_payloads(response: str) -> list[dict[str, Any]]:
@@ -663,27 +267,30 @@ def _request_bom_json(
     text: CompatibleChatClient,
     prompt: str,
 ) -> tuple[str, list[str]]:
-    """Request BOM JSON and retry once with a compact repair instruction."""
+    """Request BOM JSON with two bounded repair retries for malformed model output."""
     errors: list[str] = []
-    try:
-        response = text.chat([{"role": "user", "content": prompt}])
-        if response and response.strip():
+    request_prompt = prompt
+    for attempt in range(1, 4):
+        try:
+            response = text.chat([{"role": "user", "content": request_prompt}])
+            if not response or not response.strip():
+                raise LlmError("模型响应为空")
             _response_payloads(response)
+            if attempt > 1:
+                errors.append(f"第 {attempt} 次请求返回有效 JSON")
             return response, errors
-        errors.append("首次文本模型响应为空")
-    except LlmError as exc:
-        errors.append(f"首次 BOM JSON 解析失败: {exc}")
-    repair_prompt = (
-        "请重新输出上一个任务的结果。只允许输出一个合法 JSON 对象，"
-        "不要 Markdown、不要解释、不要思考过程。若信息不足，items 使用空数组。"
-        "必须以 { 开始、以 } 结束。原任务如下：\n" + prompt
-    )
-    response = text.chat([{"role": "user", "content": repair_prompt}])
-    if not response or not response.strip():
-        raise LlmError("; ".join(errors + ["重试后模型响应仍为空"]))
-    _response_payloads(response)
-    errors.append("已使用 JSON 修复重试")
-    return response, errors
+        except (LlmError, ValueError, TypeError) as exc:
+            errors.append(f"第 {attempt} 次 BOM JSON 请求失败: {exc}")
+            if attempt == 3:
+                break
+            request_prompt = (
+                "上一次输出无法被系统解析。请重新完成下面的柜体 BOM 任务。"
+                "只允许输出一个合法 JSON 对象，不要 Markdown、不要说明、不要思考过程。"
+                "对象必须包含 cabinet_name 和 items；信息不足时 items 使用空数组；"
+                "输出必须以 { 开始、以 } 结束。原任务如下：\n"
+                + prompt
+            )
+    raise LlmError("；".join(errors))
 
 
 def _process_one(
@@ -693,14 +300,15 @@ def _process_one(
     offline: bool,
     output_dir: Path,
     project_input_context: str,
+    cad_global_context: str,
     knowledge_base: KnowledgeBase | None,
 ) -> list[CabinetResult]:
-    cabinet_no = f"P{crop.page_number:02d}_{crop.cabinet_id}"
-    cabinet_dir = output_dir / cabinet_no
+    source_id = f"P{crop.page_number:02d}_{crop.cabinet_id}"
+    cabinet_dir = output_dir / source_id
     cabinet_dir.mkdir(parents=True, exist_ok=True)
     image_path = cabinet_dir / "01_cabinet_crop.png"
     image_path.write_bytes(crop.image_path.read_bytes())
-    result = CabinetResult(cabinet_no, None, crop.page_number, str(image_path), crop.box, crop.strategy, bom=[])
+    result = CabinetResult("待确认柜号", None, crop.page_number, str(image_path), crop.box, crop.strategy, bom=[])
     try:
         if offline or not vision:
             raise RuntimeError("Multimodal model is unavailable.")
@@ -713,62 +321,63 @@ def _process_one(
         (cabinet_dir / "02_multimodal_raw_description.txt").write_text(raw, encoding="utf-8")
         if not text:
             raise RuntimeError("Text model is unavailable; BOM inference was skipped.")
+        knowledge_context = knowledge_base.prompt_context(raw, project_input_context) if knowledge_base else "本地知识库未配置。"
+        prompt = (BOM_INFERENCE_PROMPT
+            .replace("{project_input_context}", project_input_context)
+            .replace("{cad_global_context}", cad_global_context or "No confirmed CAD global auxiliary context.")
+            .replace("{knowledge_base_context}", knowledge_context)
+            .replace("{raw_multimodal_description}", raw))
+        (cabinet_dir / "03_bom_prompt.txt").write_text(prompt, encoding="utf-8")
+        response, request_notes = _request_bom_json(text, prompt)
+        if request_notes:
+            (cabinet_dir / "04_text_bom_request_diagnostics.txt").write_text(
+                "；".join(request_notes), encoding="utf-8"
+            )
+        (cabinet_dir / "04_text_bom_response.txt").write_text(response, encoding="utf-8")
+        payloads = _response_payloads(response)
         results: list[CabinetResult] = []
-        regions = _raw_regions(raw)
-        # Keep the original page-level trace in its existing folder, while
-        # each inferred cabinet receives a separate auditable folder.
-        for region_index, region in enumerate(regions, start=1):
-            knowledge_context = knowledge_base.prompt_context(region, project_input_context) if knowledge_base else "本地知识库未配置。"
-            prompt = (BOM_INFERENCE_PROMPT
-                .replace("{project_input_context}", project_input_context)
-                .replace("{knowledge_base_context}", knowledge_context)
-                .replace("{raw_multimodal_description}", region))
-            response, request_notes = _request_bom_json(text, prompt)
-            payloads = _response_payloads(response)
-            for payload_index, payload in enumerate(payloads, start=1):
-                # A multi-region crop must never let outputs share a cabinet
-                # identifier.  The rare object-array response remains valid.
-                suffix_needed = len(regions) > 1 or len(payloads) > 1
-                ordinal = region_index if len(payloads) == 1 else f"{region_index:02d}_{payload_index:02d}"
-                item_no = f"{cabinet_no}_{ordinal:02d}" if suffix_needed and isinstance(ordinal, int) else (
-                    f"{cabinet_no}_{ordinal}" if suffix_needed else cabinet_no
-                )
-                cabinet_name = payload.get("cabinet_name")
-                resolved_name = str(cabinet_name).strip() if cabinet_name else None
-                resolved_items = _ensure_raw_coverage(_items(item_no, payload), region, item_no)
-                item_result = CabinetResult(
-                    item_no,
-                    resolved_name,
-                    crop.page_number,
-                    str(image_path),
-                    crop.box,
-                    crop.strategy,
-                    region,
-                    resolved_items,
-                )
-                target_dir = cabinet_dir if not suffix_needed else output_dir / item_no
-                target_dir.mkdir(parents=True, exist_ok=True)
-                if suffix_needed:
-                    (target_dir / "01_cabinet_crop.png").write_bytes(image_path.read_bytes())
-                    (target_dir / "02_multimodal_raw_description.txt").write_text(region, encoding="utf-8")
+        for index, payload in enumerate(payloads, start=1):
+            item_no = _business_cabinet_no(payload.get("cabinet_no"))
+            cabinet_name = payload.get("cabinet_name")
+            item_result = CabinetResult(
+                item_no,
+                str(cabinet_name).strip() if cabinet_name else None,
+                crop.page_number,
+                str(image_path),
+                crop.box,
+                crop.strategy,
+                raw,
+                _items(item_no, payload),
+                cabinet_quantity=float(payload["cabinet_quantity"]) if isinstance(payload.get("cabinet_quantity"), (int, float)) else None,
+                cabinet_type=str(payload.get("cabinet_type") or "").strip() or None,
+                cabinet_specification=str(payload.get("cabinet_specification") or "").strip() or None,
+            )
+            target_dir = cabinet_dir if len(payloads) == 1 else output_dir / f"{source_id}_{index:02d}"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if len(payloads) > 1:
+                (target_dir / "01_cabinet_crop.png").write_bytes(image_path.read_bytes())
+                (target_dir / "02_multimodal_raw_description.txt").write_text(raw, encoding="utf-8")
                 (target_dir / "03_bom_prompt.txt").write_text(prompt, encoding="utf-8")
                 if request_notes:
                     (target_dir / "04_text_bom_request_diagnostics.txt").write_text(
                         "；".join(request_notes), encoding="utf-8"
                     )
                 (target_dir / "04_text_bom_response.txt").write_text(response, encoding="utf-8")
-                (target_dir / "05_bom.json").write_text(
-                    json.dumps({
-                        "cabinet_no": item_result.cabinet_no,
-                        "cabinet_name": item_result.cabinet_name,
-                        "items": [asdict(item) for item in item_result.bom or []],
-                    }, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
-                (target_dir / "00_manifest.json").write_text(
-                    json.dumps(asdict(item_result), ensure_ascii=False, indent=2, default=str), encoding="utf-8"
-                )
-                results.append(item_result)
+            (target_dir / "05_bom.json").write_text(
+                json.dumps({
+                    "cabinet_no": item_result.cabinet_no,
+                    "cabinet_name": item_result.cabinet_name,
+                    "cabinet_type": payload.get("cabinet_type") or None,
+                    "cabinet_specification": payload.get("cabinet_specification") or None,
+                    "cabinet_quantity": item_result.cabinet_quantity,
+                    "items": [bom_item_to_component_dict(item) for item in item_result.bom or []],
+                }, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            (target_dir / "00_manifest.json").write_text(
+                json.dumps(asdict(item_result), ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+            )
+            results.append(item_result)
         return results
     except (LlmError, RuntimeError, ValueError) as exc:
         result.error = str(exc)
@@ -787,13 +396,14 @@ def process_cabinets(
     workers: int,
     project_input_context: str = "",
     knowledge_base: KnowledgeBase | None = None,
+    cad_global_context: str = "",
 ) -> tuple[list[CabinetResult], list[BomItem], list[str]]:
     output_dir.mkdir(parents=True, exist_ok=True)
     results: list[CabinetResult] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = [pool.submit(
             _process_one, crop, vision, text, offline, output_dir,
-            project_input_context, knowledge_base,
+            project_input_context, cad_global_context, knowledge_base,
         ) for crop in crops]
         for future in as_completed(futures):
             results.extend(future.result())

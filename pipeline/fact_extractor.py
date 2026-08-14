@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from core.models import Cabinet, DrawingFact, Evidence
-from services.llm_client import CompatibleChatClient, LlmError, extract_json, image_to_base64_data_url
+from services.llm_client import CompatibleChatClient, LlmError, image_to_base64_data_url
 
 
 VISION_PROMPT = """
@@ -48,12 +48,14 @@ VISION_PROMPT = """
 STRUCTURE_PROMPT = """
 You are a low-voltage drawing information organizer. Convert the drawing analysis below into JSON.
 Use only explicit information from the source text. Do not infer missing fields. Use null when uncertain.
+cabinet_no must be the real cabinet number printed in the drawing. Never use a page number, image file name, Region ID, or generated internal identifier. If no real cabinet number is visible, use "待确认柜号".
 Return JSON only.
 {
   "project_name": null,
   "drawing_title": null,
   "cabinets": [{
     "cabinet_no": "",
+    "cabinet_name": null,
     "cabinet_type": "",
     "quantity": null,
     "rated_current": null,
@@ -85,6 +87,7 @@ def _cabinet(raw: dict[str, Any], fallback_no: str) -> Cabinet:
     ]
     return Cabinet(
         cabinet_no=str(raw.get("cabinet_no") or fallback_no),
+        cabinet_name=raw.get("cabinet_name") or None,
         cabinet_type=str(raw.get("cabinet_type") or "待识别"),
         quantity=raw.get("quantity"),
         rated_current=raw.get("rated_current") or None,
@@ -106,7 +109,9 @@ def normalize_facts(data: dict[str, Any], pages: int, source_text: str) -> Drawi
     for index, item in enumerate(raw_cabinets, start=1):
         if not isinstance(item, dict):
             continue
-        base_no = str(item.get("cabinet_no") or item.get("cabinet_type") or f"柜体{index}").strip()
+        base_no = str(item.get("cabinet_no") or "").strip()
+        if not base_no or base_no.startswith("P") and "_auto_" in base_no:
+            base_no = "待确认柜号"
         used_numbers[base_no] = used_numbers.get(base_no, 0) + 1
         cabinet_no = base_no if used_numbers[base_no] == 1 else f"{base_no}-{used_numbers[base_no]}"
         cabinets.append(_cabinet(item, cabinet_no))
@@ -169,10 +174,10 @@ def extract_facts(
         structure_prompt = f"{STRUCTURE_PROMPT}\n\nDrawing analysis:\n{vision_text}"
         if trace is not None:
             trace["structure_prompt"] = structure_prompt
-        structured_response = text_client.chat([{"role": "user", "content": structure_prompt}])
+        structured_response, structured_data = text_client.chat_json([{"role": "user", "content": structure_prompt}])
         if trace is not None:
             trace["structure_response"] = structured_response
-        return normalize_facts(extract_json(structured_response), len(images), vision_text)
+        return normalize_facts(structured_data, len(images), vision_text)
     except LlmError as exc:
         return DrawingFact(
             project_name=project,

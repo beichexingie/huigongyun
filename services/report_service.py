@@ -6,11 +6,10 @@ from datetime import datetime
 from dataclasses import asdict
 from pathlib import Path
 
-from core.models import AnalysisReport, BomItem, DrawingFact
+from PIL import Image
+
+from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict
 from core.settings import Settings
-from core.knowledge_base import KnowledgeBase
-from core.project_context import build_project_input_context
-from core.web_research_candidates import WebResearchCandidateStore
 from pipeline.bom_generator import validate_bom
 from pipeline.cabinet_pipeline import CabinetResult, process_cabinets
 from pipeline.cabinet_segmentation import split_cabinet_regions
@@ -18,11 +17,8 @@ from services.llm_client import CompatibleChatClient
 from services.excel_export import export_project_bom
 from services.ocr_service import run_ocr
 from services.pdf_renderer import PdfRenderer
-from services.quote_service import build_quote
 from services.trace_store import TraceStore
 from services.serper_client import SerperClient
-from services.web_research import WebResearchService
-from services.model_selection import select_missing_models
 
 
 class AnalysisService:
@@ -68,12 +64,22 @@ class AnalysisService:
             issues.append("TEXT_LLM_API_URL 应指向兼容接口的 /chat/completions 路径。")
         return issues
 
-    def analyze(self, project: str, pdf_path: Path) -> AnalysisReport:
+    def analyze(
+        self,
+        project: str,
+        pdf_path: Path,
+        progress=None,
+        run_dir: Path | None = None,
+    ) -> AnalysisReport:
+        def update(stage: str, message: str, percent: int) -> None:
+            if progress:
+                progress(stage, message, percent)
+
         report = AnalysisReport(project=project, input_pdf=str(pdf_path), generated_at=datetime.now().isoformat(timespec="seconds"))
-        trace = TraceStore(self.settings.report_dir, project)
+        trace = TraceStore(self.settings.report_dir, project, run_dir=run_dir)
         report.artifacts = trace.artifacts
         try:
-            trace.copy_file(pdf_path, "input")
+            update("preparing", "正在准备项目资料", 5)
             trace.write_manifest({
                 "project": project,
                 "input_pdf": str(pdf_path),
@@ -84,10 +90,7 @@ class AnalysisService:
                 },
                 "offline_mode": self.settings.offline_mode,
             })
-            project_input = build_project_input_context(pdf_path.parent.parent)
-            trace.write_text("00_project_input_context.txt", project_input)
-            report.artifacts["project_input_context"] = project_input
-            knowledge_base = KnowledgeBase(self.settings.root)
+            update("rendering", "正在渲染 PDF 图纸", 15)
             pages = self.renderer.render(pdf_path, project)
             report.rendered_pages = [str(path) for path in pages]
             copied_pages = [str(trace.copy_file(path, "rendered_pages")) for path in pages]
@@ -97,117 +100,98 @@ class AnalysisService:
                 "page_count": len(pages),
             })
 
-            ocr_result = run_ocr(self.settings.root, pages)
-            trace.write_json("02_ocr_result.json", ocr_result)
+            page_quality = self._assess_rendered_pages(pages)
+            usable_pages = [
+                page for page, quality in zip(pages, page_quality, strict=True)
+                if quality["usable"]
+            ]
+            trace.write_json("01_pdf_page_quality.json", {
+                "totalPageCount": len(pages),
+                "usablePageCount": len(usable_pages),
+                "pages": page_quality,
+            })
 
-            crops = split_cabinet_regions(pages, project, trace.run_dir / "cabinet_crops")
-            trace.write_json("03_cabinet_crops.json", [
-                {"cabinet_id": crop.cabinet_id, "page_number": crop.page_number, "box": crop.box,
-                 "image_path": str(crop.image_path), "strategy": crop.strategy}
-                for crop in crops
-            ])
-            multimodal, text = self._clients()
-            cabinet_results, items, errors = process_cabinets(
-                crops, multimodal, text, self.settings.offline_mode,
-                trace.run_dir / "cabinets", self.settings.cabinet_parallel_workers,
-                project_input, knowledge_base,
+            cabinet_results: list[CabinetResult] = []
+            items: list[BomItem] = []
+            errors: list[str] = []
+            ocr_result: dict = {"status": "skipped", "reason": "未执行 OCR", "rows": []}
+            crops = []
+            if not usable_pages:
+                errors.append(
+                    "PDF 渲染页有效图素不足，判定为低质量或空白图纸；已跳过 OCR、柜体切分和视觉模型调用，本次 PDF 不参与 BOM 融合。"
+                )
+                ocr_result = {
+                    "status": "skipped",
+                    "reason": "所有 PDF 渲染页均未通过有效图素质量检查",
+                    "rows": [],
+                }
+                trace.write_json("02_ocr_result.json", ocr_result)
+                trace.write_json("03_cabinet_crops.json", [])
+                update("pdf_quality_skipped", "PDF 图纸质量不足，已跳过视觉识别", 82)
+            else:
+                skipped_count = len(pages) - len(usable_pages)
+                if skipped_count:
+                    errors.append(f"已跳过 {skipped_count} 页低质量或空白 PDF 渲染页，仅对 {len(usable_pages)} 页有效图纸执行识别。")
+
+                update("ocr", "正在提取图纸文字和参数", 30)
+                ocr_result = run_ocr(self.settings.root, usable_pages)
+                trace.write_json("02_ocr_result.json", ocr_result)
+
+                update("segmenting", "正在切分柜体区域", 42)
+                crops = split_cabinet_regions(usable_pages, project, trace.run_dir / "cabinet_crops")
+                trace.write_json("03_cabinet_crops.json", [
+                    {"cabinet_id": crop.cabinet_id, "page_number": crop.page_number, "box": crop.box,
+                     "image_path": str(crop.image_path), "strategy": crop.strategy}
+                    for crop in crops
+                ])
+                multimodal, text = self._clients()
+                update("recognizing", f"正在识别 {len(crops)} 个柜体区域", 55)
+                cabinet_results, items, recognition_errors = process_cabinets(
+                    crops, multimodal, text, self.settings.offline_mode,
+                    trace.run_dir / "cabinets", self.settings.cabinet_parallel_workers,
+                    "PDF 独立图纸 BOM 阶段：不注入其他项目附件。", None,
+                )
+                errors.extend(recognition_errors)
+            report.facts = DrawingFact(
+                project_name=project,
+                pages=len(pages),
+                status="pdf_bom_source_ready" if usable_pages else "pdf_source_skipped_low_quality",
             )
-            report.facts = DrawingFact(project_name=project, pages=len(pages), status="cabinet_pipeline")
             report.facts.raw_response = "\n\n".join(result.raw_description for result in cabinet_results if result.raw_description)
             report.facts.errors = errors.copy()
-            items, knowledge_stats = knowledge_base.apply(items)
-            # Optional network research runs after the authoritative project/
-            # drawing facts and local rules have produced a first BOM. It only
-            # fills missing candidates and prices, and keeps every source
-            # auditable for later human confirmation.
-            research = WebResearchService(
-                self.serper,
-                text,
-                self.settings.web_research_max_items,
-                offline=self.settings.offline_mode,
-            )
-            items, research_trace, research_errors = research.run(items, project_input)
-            report.errors.extend(research_errors)
-            trace.write_json("06_web_research.json", research_trace)
-            # The network step is evidence gathering.  A separate text-model
-            # selection step must turn a missing brand/model into one
-            # quoteable default instead of leaving a multi-brand "candidate".
-            items, selection_errors, selection_trace = select_missing_models(
-                items,
-                text,
-                knowledge_base,
-                project_input,
-                offline=self.settings.offline_mode,
-            )
-            report.errors.extend(selection_errors)
-            trace.write_json("06b_model_selection.json", selection_trace)
-            # Final low-confidence brand family fallback runs only after web
-            # research, preserving the required priority: input/drawing >
-            # network/model evidence > local category default.
-            items, brand_stats = knowledge_base.apply_category_brand_defaults(items)
-            knowledge_stats.update(brand_stats)
-            # Turn the selected family into one concrete, quoteable default
-            # where the model/network still did not provide a usable model.
-            # This never overwrites input/drawing/model values.
-            items, component_defaults = knowledge_base.apply_deterministic_component_defaults(items)
-            knowledge_stats.update(component_defaults)
-            items, quoteable_defaults = knowledge_base.apply_quoteable_defaults(items)
-            knowledge_stats.update(quoteable_defaults)
-            items, normalized_fields = knowledge_base.normalize_brand_model_fields(items)
-            knowledge_stats.update(normalized_fields)
-            candidate_archive = {"enabled": False, "note": "已由 WEB_RESEARCH_ARCHIVE_CANDIDATES 禁用。"}
-            if self.settings.web_research_archive_candidates:
-                try:
-                    candidate_archive = WebResearchCandidateStore(
-                        self.settings.root,
-                        self.settings.web_research_candidate_max_records,
-                    ).archive(project, trace.run_dir.name, research_trace)
-                except (OSError, ValueError, TypeError) as exc:
-                    # Candidate persistence is auxiliary; a locked or
-                    # read-only archive must not discard an otherwise valid BOM.
-                    candidate_archive = {"enabled": False, "error": str(exc)}
-                    report.errors.append(f"网络候选保存失败（不影响 BOM）: {exc}")
-            trace.write_json("07_web_research_candidate_archive.json", candidate_archive)
-            # Accessory rules may append items, so push the final list back into
-            # the cabinet results before Excel/JSON artifacts are written.
-            by_cabinet: dict[str, list] = {}
-            for item in items:
-                by_cabinet.setdefault(item.cabinet_no, []).append(item)
-            for cabinet in cabinet_results:
-                cabinet.bom = by_cabinet.get(cabinet.cabinet_no, [])
-                cabinet_dir = trace.run_dir / "cabinets" / cabinet.cabinet_no
-                if cabinet_dir.is_dir():
-                    (cabinet_dir / "05_bom.json").write_text(json.dumps({
-                        "cabinet_no": cabinet.cabinet_no,
-                        "cabinet_name": cabinet.cabinet_name,
-                        "items": [asdict(item) for item in cabinet.bom],
-                    }, ensure_ascii=False, indent=2), encoding="utf-8")
-            (trace.run_dir / "cabinets" / "cabinet_results.json").write_text(
-                json.dumps([asdict(result) for result in cabinet_results], ensure_ascii=False, indent=2, default=str),
-                encoding="utf-8",
-            )
-            quote, quote_errors, quote_trace = build_quote(
-                items, knowledge_base, text, self.settings.offline_mode, project_input,
-            )
-            report.quote = quote
-            report.errors.extend(quote_errors)
-            if quote_trace:
-                trace.write_json("08_quote_model_trace.json", quote_trace)
-            knowledge_stats["runtime_prices_applied"] = int(quote.get("direct_price_line_count", 0) or 0)
-            trace.write_json("07_knowledge_base_stats.json", knowledge_stats)
+            update("saving_pdf_bom", "正在保存独立 PDF 图纸 BOM", 88)
+            report.quote = {}
             report.bom = items
+            report.cabinets = [
+                CabinetBom(
+                    cabinet_id=f"pdf_{index:04d}",
+                    cabinet_no=result.cabinet_no,
+                    cabinet_name=result.cabinet_name,
+                    cabinet_type=result.cabinet_type,
+                    cabinet_specification=result.cabinet_specification,
+                    cabinet_quantity=result.cabinet_quantity,
+                    unit="台",
+                    evidence=f"PDF 第 {result.page_number} 页柜体识别",
+                    needs_confirmation=result.error is not None or result.cabinet_quantity is None,
+                )
+                for index, result in enumerate(cabinet_results, 1)
+                if result.cabinet_no
+            ]
+            trace.write_json("04_pdf_bom_items.json", [bom_item_to_bom_dict(item) for item in items])
             report.errors.extend(errors)
             report.issues = validate_bom(items)
             report.status = "completed" if items else "needs_model"
-            excel_path = export_project_bom(
-                project,
-                cabinet_results,
-                trace.run_dir / "项目BOM.xlsx",
-                quote=quote,
-                project_input_context=project_input,
-            )
-            report.artifacts["files"]["项目BOM.xlsx"] = str(excel_path)
+            if usable_pages:
+                excel_path = export_project_bom(project, cabinet_results, trace.run_dir / "PDF图纸BOM.xlsx")
+                report.artifacts["files"]["PDF图纸BOM.xlsx"] = str(excel_path)
             report.model_info = {
+                "pipeline": "pdf_bom_source",
+                "source_eligible": bool(usable_pages),
+                "pdf_quality": {
+                    "total_page_count": len(pages),
+                    "usable_page_count": len(usable_pages),
+                    "quality_file": "01_pdf_page_quality.json",
+                },
                 "offline_mode": self.settings.offline_mode,
                 "multimodal_model": self.settings.multimodal_model,
                 "text_model": self.settings.text_model or None,
@@ -220,16 +204,10 @@ class AnalysisService:
                 "text_llm_thinking": self.settings.text_llm_thinking,
                 "text_llm_json_mode": self.settings.text_llm_json_mode,
                 "cabinet_parallel_workers": self.settings.cabinet_parallel_workers,
-                "knowledge_base": knowledge_stats,
-                "web_research": {
-                    "enabled": self.serper.enabled,
-                    "max_items": self.settings.web_research_max_items,
-                    "cache_days": self.settings.web_research_cache_days,
-                    "archive_candidates": self.settings.web_research_archive_candidates,
-                    "candidate_archive": candidate_archive,
-                },
-                "project_input_context_chars": len(project_input),
+                "post_processing_deferred": ["knowledge_base", "web_research", "quote"],
             }
+            message = "PDF 独立图纸 BOM 已生成，等待多来源融合" if usable_pages else "PDF 图纸质量不足，已跳过该来源并等待多来源融合"
+            update("completed", message, 100)
             report.errors.extend(self.configuration_issues())
             report.summary = self._summary(items)
         except Exception as exc:
@@ -237,7 +215,8 @@ class AnalysisService:
             report.errors.append(str(exc))
             trace.write_json("99_runtime_error.json", {"error": str(exc)})
         self.save(report)
-        trace.write_json("90_final_report.json", report.to_dict())
+        include_pricing = report.model_info.get("pipeline") != "pdf_bom_source"
+        trace.write_json("90_final_report.json", report.to_dict(include_pricing=include_pricing))
         return report
 
     def save(self, report: AnalysisReport) -> Path:
@@ -248,7 +227,11 @@ class AnalysisService:
             fallback = self.settings.report_dir / f"{report.project}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
             self._save_csv(report, fallback)
             report.errors.append(f"主 CSV 被占用，已改写备用文件: {fallback}")
-        target.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        include_pricing = report.model_info.get("pipeline") != "pdf_bom_source"
+        target.write_text(
+            json.dumps(report.to_dict(include_pricing=include_pricing), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
         return target
 
     def csv_path(self, project: str) -> Path:
@@ -257,9 +240,8 @@ class AnalysisService:
     def _save_csv(self, report: AnalysisReport, target: Path | None = None) -> Path:
         target = target or self.csv_path(report.project)
         columns = [
-            "柜号", "物料名称", "规格型号", "单位", "数量", "品牌", "来源类型",
-            "选型来源", "产品目录ID", "证据", "置信度", "单价", "金额", "价格类型",
-            "价格来源", "价格置信度", "报价日期", "待人工确认",
+            "柜号", "柜体名称", "柜型", "柜体规格", "物料名称", "规格型号", "单位", "数量", "品牌",
+            "证据", "单价", "金额", "价格类型", "价格来源", "报价日期",
         ]
         with target.open("w", encoding="utf-8-sig", newline="") as file:
             writer = csv.writer(file)
@@ -456,14 +438,13 @@ class AnalysisService:
             writer.writerow(columns)
             for item in report.get("bom", []):
                 writer.writerow([
-                    item.get("cabinet_no", ""), item.get("material_name", ""), item.get("specification") or "",
+                    item.get("cabinet_no", ""), item.get("cabinet_name") or "", item.get("cabinet_type") or "",
+                    item.get("cabinet_specification") or "", item.get("material_name", ""), item.get("specification") or "",
                     item.get("unit", ""), item.get("quantity") if item.get("quantity") is not None else "",
-                    item.get("brand") or "", item.get("source_type", ""), item.get("selection_source", ""),
-                    item.get("product_id") or "", item.get("evidence", ""), item.get("confidence", ""),
+                    item.get("brand") or "", item.get("evidence", ""),
                     item.get("unit_price") if item.get("unit_price") is not None else "",
                     item.get("amount") if item.get("amount") is not None else "", item.get("price_type") or "",
-                    item.get("price_source") or "", item.get("price_confidence") if item.get("price_confidence") is not None else "",
-                    item.get("price_observed_at") or "", "是" if item.get("needs_confirmation") else "否",
+                    item.get("price_source") or "", item.get("price_observed_at") or "",
                 ])
         return target
 
@@ -477,6 +458,9 @@ class AnalysisService:
                 item_id=str(raw.get("item_id") or ""),
                 cabinet_no=str(raw.get("cabinet_no") or "待识别"),
                 material_name=str(raw["material_name"]),
+                cabinet_name=raw.get("cabinet_name"),
+                cabinet_type=raw.get("cabinet_type"),
+                cabinet_specification=raw.get("cabinet_specification"),
                 specification=raw.get("specification"),
                 unit=str(raw.get("unit") or "项"),
                 quantity=raw.get("quantity"),
@@ -502,11 +486,17 @@ class AnalysisService:
         from services.excel_export import export_project_bom
 
         run_dir = Path(str(report.get("artifacts", {}).get("run_dir") or ""))
-        root = self.settings.report_dir.resolve()
+        allowed_roots = (
+            self.settings.report_dir.resolve(),
+            (self.settings.data_dir / "project_runs").resolve(),
+        )
         try:
-            run_dir.resolve().relative_to(root)
-        except (ValueError, OSError):
+            resolved_run_dir = run_dir.resolve()
+        except OSError:
             run_dir = self.settings.report_dir
+        else:
+            if not any(self._is_relative_to(resolved_run_dir, root) for root in allowed_roots):
+                run_dir = self.settings.report_dir
         target = run_dir / "项目BOM.xlsx"
         return export_project_bom(
             str(report.get("project") or "项目"),
@@ -515,6 +505,47 @@ class AnalysisService:
             quote=report.get("quote"),
             project_input_context=str(report.get("artifacts", {}).get("project_input_context") or ""),
         )
+
+    @staticmethod
+    def _is_relative_to(path: Path, root: Path) -> bool:
+        try:
+            path.relative_to(root)
+            return True
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _assess_rendered_pages(pages: list[Path]) -> list[dict[str, object]]:
+        """Reject near-blank renders before expensive OCR and multimodal calls."""
+        results: list[dict[str, object]] = []
+        for page in pages:
+            try:
+                with Image.open(page) as source:
+                    gray = source.convert("L")
+                    gray.thumbnail((1200, 1200))
+                    pixels = list(gray.getdata())
+                total = len(pixels)
+                if not total:
+                    raise ValueError("渲染图像为空")
+                non_white_ratio = sum(pixel < 235 for pixel in pixels) / total
+                dark_ratio = sum(pixel < 200 for pixel in pixels) / total
+                usable = non_white_ratio >= 0.015 and dark_ratio >= 0.008
+                results.append({
+                    "page": page.name,
+                    "usable": usable,
+                    "nonWhiteRatio": round(non_white_ratio, 6),
+                    "darkPixelRatio": round(dark_ratio, 6),
+                    "reason": "有效图素满足识别条件" if usable else "有效图素过少，接近空白或不可识别图像",
+                })
+            except (OSError, ValueError) as exc:
+                results.append({
+                    "page": page.name,
+                    "usable": False,
+                    "nonWhiteRatio": 0.0,
+                    "darkPixelRatio": 0.0,
+                    "reason": f"无法读取渲染图像：{exc}",
+                })
+        return results
 
     @staticmethod
     def _summary(items):
