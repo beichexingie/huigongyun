@@ -10,7 +10,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-
 MAX_REGION_ENTITIES = 20_000
 LOW_VOLTAGE_CABINET_TERMS = {
     "\u4f4e\u538b\u6210\u5957": 12,

@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict
+from core.knowledge_base import KnowledgeBase
 from core.settings import Settings
 from pipeline.bom_generator import validate_bom
 from pipeline.cabinet_pipeline import CabinetResult, process_cabinets

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from core.models import CabinetBom, BomItem, bom_item_to_bom_dict, cabinet_to_bom_dict
+from core.models import CabinetBom, BomItem, bom_item_to_bom_dict, bom_result_to_dict, cabinet_to_bom_dict
 
 
 class ProjectSourceAnalysisError(ValueError):
@@ -108,8 +108,7 @@ class ProjectSourceAnalysisService:
             "generatedAt": datetime.now().isoformat(timespec="seconds"),
             "phase": "independent_sources_and_alignment",
             "sourceFiles": source_files,
-            "excelBom": [bom_item_to_bom_dict(item) for item in excel_bom],
-            "excelCabinets": [cabinet_to_bom_dict(cabinet) for cabinet in excel_cabinets],
+            "excelBom": bom_result_to_dict(excel_cabinets, excel_bom),
             "excelSourceRows": excel_rows,
             "excelAuxiliaryRows": excel_auxiliary_rows,
             "excelAuxiliaryConstraints": excel_auxiliary_constraints,
@@ -136,11 +135,14 @@ class ProjectSourceAnalysisService:
     @staticmethod
     def _write_audit_files(directory: Path, result: dict[str, Any]) -> None:
         directory.mkdir(parents=True, exist_ok=True)
+        for legacy_name in ("excel_bom_items.json", "excel_cabinets.json"):
+            legacy_path = directory / legacy_name
+            if legacy_path.is_file():
+                legacy_path.unlink()
         files = {
             "source_files.json": result.get("sourceFiles", []),
             "excel_source_rows.json": result.get("excelSourceRows", []),
-            "excel_bom_items.json": result.get("excelBom", []),
-            "excel_cabinets.json": result.get("excelCabinets", []),
+            "excel_bom.json": result.get("excelBom", {}),
             "excel_auxiliary_rows.json": result.get("excelAuxiliaryRows", []),
             "excel_auxiliary_constraints.json": result.get("excelAuxiliaryConstraints", []),
             "text_constraints.json": result.get("constraints", []),
@@ -165,16 +167,20 @@ class ProjectSourceAnalysisService:
 
         source_files = read("source_files.json", [])
         excel_source_rows = read("excel_source_rows.json", [])
-        excel_bom = read("excel_bom_items.json", [])
-        excel_cabinets = read("excel_cabinets.json", [])
+        excel_bom_payload = read("excel_bom.json", {})
+        if not isinstance(excel_bom_payload, dict):
+            excel_bom_payload = {
+                "items": read("excel_bom_items.json", []),
+                "cabinets": read("excel_cabinets.json", []),
+            }
         auxiliary_rows = read("excel_auxiliary_rows.json", [])
         auxiliary_constraints = read("excel_auxiliary_constraints.json", [])
         constraints = read("text_constraints.json", [])
         return {
             "sourceFiles": source_files if isinstance(source_files, list) else [],
             "excelSourceRows": excel_source_rows if isinstance(excel_source_rows, list) else [],
-            "excelBom": excel_bom if isinstance(excel_bom, list) else [],
-            "excelCabinets": excel_cabinets if isinstance(excel_cabinets, list) else [],
+            "excelBom": excel_bom_payload,
+            "excelCabinets": excel_bom_payload.get("cabinets", []),
             "excelAuxiliaryRows": auxiliary_rows if isinstance(auxiliary_rows, list) else [],
             "excelAuxiliaryConstraints": auxiliary_constraints if isinstance(auxiliary_constraints, list) else [],
             "constraints": constraints if isinstance(constraints, list) else [],

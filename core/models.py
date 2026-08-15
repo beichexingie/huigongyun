@@ -84,6 +84,10 @@ class CabinetBom:
     cabinet_type: Optional[str] = None
     cabinet_specification: Optional[str] = None
     cabinet_quantity: Optional[float] = None
+    quantity_source: Optional[str] = None
+    quantity_scope: str = "project_total"
+    quantity_evidence: list[dict[str, Any]] = field(default_factory=list)
+    quantity_conflict: bool = False
     unit: str = "台"
     evidence: str = ""
     needs_confirmation: bool = True
@@ -134,10 +138,56 @@ def cabinet_to_bom_dict(cabinet: CabinetBom) -> dict[str, Any]:
         "cabinet_type": cabinet.cabinet_type,
         "cabinet_specification": cabinet.cabinet_specification,
         "cabinet_quantity": cabinet.cabinet_quantity,
+        "quantity_source": cabinet.quantity_source,
+        "quantity_scope": cabinet.quantity_scope,
+        "quantity_evidence": cabinet.quantity_evidence,
+        "quantity_conflict": cabinet.quantity_conflict,
         "unit": cabinet.unit,
         "evidence": cabinet.evidence,
         "needs_confirmation": cabinet.needs_confirmation,
     }
+
+
+def cabinet_source_to_bom_dict(cabinet: CabinetBom, items: list[BomItem]) -> dict[str, Any]:
+    """Serialize the canonical source BOM as one cabinet with local items."""
+    result = cabinet_to_bom_dict(cabinet)
+    result["items"] = [bom_item_to_component_dict(item) for item in items]
+    return result
+
+
+def cabinet_bom_to_bom_dict(cabinet: CabinetBom, items: list[BomItem], *, priced: bool = False) -> dict[str, Any]:
+    """Serialize a cabinet together with its cabinet-local component BOM."""
+    result = cabinet_to_bom_dict(cabinet)
+    serializer = bom_item_to_quote_dict if priced else bom_item_to_bom_dict
+    result["items"] = [serializer(item) for item in items]
+    return result
+
+
+def bom_result_to_dict(
+    cabinets: list[CabinetBom],
+    items: list[BomItem],
+    *,
+    priced: bool = False,
+    metadata: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Serialize one canonical BOM file: cabinet metadata plus flat items."""
+    serializer = bom_item_to_quote_dict if priced else bom_item_to_bom_dict
+    cabinet_keys = {
+        "|".join(part.strip().casefold() for part in (cabinet.cabinet_no, cabinet.cabinet_name or "") if part.strip()): cabinet.cabinet_id
+        for cabinet in cabinets
+    }
+    serialized_items = []
+    for item in items:
+        row = serializer(item)
+        if not row.get("cabinet_id"):
+            key = "|".join(part.strip().casefold() for part in (item.cabinet_no, item.cabinet_name or "") if part.strip())
+            if key in cabinet_keys:
+                row["cabinet_id"] = cabinet_keys[key]
+        serialized_items.append(row)
+    result = dict(metadata or {})
+    result["cabinets"] = [cabinet_to_bom_dict(cabinet) for cabinet in cabinets]
+    result["items"] = serialized_items
+    return result
 
 
 def bom_item_to_quote_dict(item: BomItem) -> dict[str, Any]:

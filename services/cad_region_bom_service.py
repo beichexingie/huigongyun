@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -195,21 +195,38 @@ class CadRegionBomService:
         self._update(progress, "cad_bom_validating", "正在校验 CAD 柜体 BOM", 92)
         issues = validate_bom(items)
         generated_at = datetime.now().isoformat(timespec="seconds")
-        cabinets = [
-            CabinetBom(
+        cabinets = []
+        cabinet_records = []
+        enriched_items: list[BomItem] = []
+        for index, cabinet_result in enumerate(cabinet_results, 1):
+            if not cabinet_result.cabinet_no:
+                continue
+            cabinet = CabinetBom(
                 cabinet_id=f"cad_{index:04d}",
-                cabinet_no=result.cabinet_no,
-                cabinet_name=result.cabinet_name,
-                cabinet_type=result.cabinet_type,
-                cabinet_specification=result.cabinet_specification,
-                cabinet_quantity=result.cabinet_quantity,
+                cabinet_no=cabinet_result.cabinet_no,
+                cabinet_name=cabinet_result.cabinet_name,
+                cabinet_type=cabinet_result.cabinet_type,
+                cabinet_specification=cabinet_result.cabinet_specification,
+                cabinet_quantity=cabinet_result.cabinet_quantity,
                 unit="台",
-                evidence=f"CAD Region：第 {result.page_number} 个识别区域",
-                needs_confirmation=result.error is not None or result.cabinet_quantity is None,
+                evidence=f"CAD Region：第 {cabinet_result.page_number} 个识别区域",
+                needs_confirmation=cabinet_result.error is not None or cabinet_result.cabinet_quantity is None,
             )
-            for index, result in enumerate(cabinet_results, 1)
-            if result.cabinet_no
-        ]
+            cabinets.append(cabinet)
+            cabinet_records.append(
+                cabinet_to_bom_dict(cabinet)
+            )
+            for item in cabinet_result.bom or []:
+                enriched_items.append(replace(
+                    item,
+                    cabinet_id=cabinet.cabinet_id,
+                    cabinet_no=cabinet.cabinet_no,
+                    cabinet_name=cabinet.cabinet_name,
+                    cabinet_type=cabinet.cabinet_type,
+                    cabinet_specification=cabinet.cabinet_specification,
+                ))
+        if enriched_items:
+            items = enriched_items
         result = {
             "project": project,
             "runId": run_id,
@@ -219,8 +236,8 @@ class CadRegionBomService:
             "selectedImageIds": [crop.cabinet_id for crop in crops],
             "visualBomCount": len(visual_items),
             "bomCount": len(items),
-            "cabinets": [cabinet_to_bom_dict(cabinet) for cabinet in cabinets],
-            "items": [bom_item_to_component_dict(item) for item in items],
+            "cabinets": cabinet_records,
+            "items": [bom_item_to_bom_dict(item) for item in items],
             "conflicts": conflicts,
             "decisions": decisions,
             "issues": issues,
@@ -382,17 +399,10 @@ class CadRegionBomService:
             json.dumps(result, ensure_ascii=False, indent=2, default=str),
             encoding="utf-8",
         )
-        (output_dir / "cad_cabinet_results.json").write_text(
-            json.dumps([
-                {**asdict(value), "bom": [bom_item_to_component_dict(item) for item in value.bom or []]}
-                for value in cabinet_results
-            ], ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
-        (output_dir / "cad_bom_items.json").write_text(
-            json.dumps([bom_item_to_component_dict(value) for value in items], ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
+        for legacy_name in ("cad_cabinet_results.json", "cad_bom_items.json"):
+            legacy_path = output_dir / legacy_name
+            if legacy_path.is_file():
+                legacy_path.unlink()
 
     @staticmethod
     def _safe_name(value: str) -> str:

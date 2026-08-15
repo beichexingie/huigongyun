@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from core.settings import Settings
 from core.knowledge_base import KnowledgeBase
-from core.models import AnalysisReport, DrawingFact, bom_item_to_bom_dict, bom_item_to_quote_dict, cabinet_to_bom_dict
+from core.models import AnalysisReport, DrawingFact, bom_item_to_bom_dict, bom_item_to_quote_dict, bom_result_to_dict, cabinet_to_bom_dict
 from core.project_context import build_project_input_context
 from pipeline.bom_generator import validate_bom
 from pipeline.cabinet_pipeline import CabinetResult
@@ -339,8 +339,7 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
             for name in (
                 "source_files.json",
                 "excel_source_rows.json",
-                "excel_bom_items.json",
-                "excel_cabinets.json",
+                "excel_bom.json",
                 "excel_auxiliary_rows.json",
                 "excel_auxiliary_constraints.json",
                 "text_constraints.json",
@@ -365,8 +364,12 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
                 raise
         if not isinstance(source_analysis, dict):
             raise ValueError("资料解析检查点内容无效")
-        excel_items = BOM_FUSION_SERVICE.deserialize_items(source_analysis.get("excelBom"))
-        excel_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(source_analysis.get("excelCabinets"))
+        excel_payload = source_analysis.get("excelBom")
+        if isinstance(excel_payload, dict):
+            excel_items, excel_cabinets = BOM_FUSION_SERVICE.deserialize_bom_result(excel_payload)
+        else:
+            excel_items = BOM_FUSION_SERVICE.deserialize_items(excel_payload)
+            excel_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(source_analysis.get("excelCabinets"))
         if not excel_cabinets:
             excel_source_rows = source_analysis.get("excelSourceRows")
             if isinstance(excel_source_rows, list):
@@ -377,20 +380,21 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
         if isinstance(auxiliary_constraints, list):
             constraints = constraints + auxiliary_constraints
 
-        pdf_snapshot_path = output_dir / "pdf_bom_source.json"
+        pdf_snapshot_path = output_dir / "pdf_bom.json"
         pdf_report: dict = {}
         current_stage = "pdf_source"
         if checkpoint.reusable("pdf_source", [pdf_snapshot_path]):
-            pdf_rows = read_json_file(pdf_snapshot_path, [])
+            pdf_rows = read_json_file(pdf_snapshot_path, {})
             update_task(task_id, stage="pdf_source_reused", message="已复用 PDF 图纸 BOM 来源", progress=15)
         else:
             checkpoint.begin("pdf_source")
             try:
                 update_task(task_id, stage="pdf_loading", message="正在读取已有 PDF 图纸 BOM", progress=15)
                 pdf_report = SERVICE.load(project)
-                pdf_rows = pdf_report.get("bom") if isinstance(pdf_report, dict) else []
-                if not isinstance(pdf_rows, list):
-                    pdf_rows = []
+                pdf_rows = bom_result_to_dict(
+                    BOM_FUSION_SERVICE.deserialize_cabinets(pdf_report.get("cabinets") if isinstance(pdf_report, dict) else []),
+                    BOM_FUSION_SERVICE.deserialize_items(pdf_report.get("bom") if isinstance(pdf_report, dict) else []),
+                )
                 pdf_snapshot_path.write_text(
                     json.dumps(pdf_rows, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
                 )
@@ -398,17 +402,15 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
             except Exception as exc:
                 checkpoint.fail("pdf_source", exc)
                 raise
-        if not isinstance(pdf_rows, list):
-            pdf_rows = []
-        pdf_items, inferred_pdf_cabinets = BOM_FUSION_SERVICE.split_cabinet_records(
-            BOM_FUSION_SERVICE.deserialize_items(pdf_rows)
-        )
-        pdf_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(
-            pdf_report.get("cabinets") if isinstance(pdf_report, dict) else []
-        ) or inferred_pdf_cabinets
-        (audit_dir / "pdf_bom_items.json").write_text(
-            json.dumps([bom_item_to_bom_dict(item) for item in pdf_items], ensure_ascii=False, indent=2, default=str), encoding="utf-8"
-        )
+        if isinstance(pdf_rows, dict):
+            pdf_items, pdf_cabinets = BOM_FUSION_SERVICE.deserialize_bom_result(pdf_rows)
+        else:
+            pdf_items, inferred_pdf_cabinets = BOM_FUSION_SERVICE.split_cabinet_records(
+                BOM_FUSION_SERVICE.deserialize_items(pdf_rows)
+            )
+            pdf_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(
+                pdf_report.get("cabinets") if isinstance(pdf_report, dict) else []
+            ) or inferred_pdf_cabinets
 
         cad_items = []
         cad_cabinets = []
@@ -437,10 +439,25 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
                     raise
             if not isinstance(cad_result, dict):
                 raise ValueError("CAD 来源检查点内容无效")
-            cad_items, inferred_cad_cabinets = BOM_FUSION_SERVICE.split_cabinet_records(
-                BOM_FUSION_SERVICE.deserialize_items(cad_result.get("items"))
+            cad_items, cad_cabinets = BOM_FUSION_SERVICE.deserialize_bom_result(cad_result)
+            cad_has_cabinet_links = any(
+                item.cabinet_id and item.cabinet_no and item.cabinet_no != "待确认柜号"
+                for item in cad_items
             )
-            cad_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(cad_result.get("cabinets")) or inferred_cad_cabinets
+            if not cad_items or not cad_has_cabinet_links:
+                legacy_cabinet_results = read_json_file(
+                    output_dir / "cad-run" / "cad_cabinet_results.json",
+                    [],
+                )
+                cad_items, cad_cabinets = BOM_FUSION_SERVICE.deserialize_source_cabinets(
+                    legacy_cabinet_results
+                )
+            if not cad_items:
+                legacy_cad_items, inferred_cad_cabinets = BOM_FUSION_SERVICE.split_cabinet_records(
+                    BOM_FUSION_SERVICE.deserialize_items(cad_result.get("items"))
+                )
+                cad_items = legacy_cad_items
+                cad_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(cad_result.get("cabinets")) or inferred_cad_cabinets
         else:
             checkpoint.complete("cad_source", [], reused=True)
             update_task(
@@ -479,8 +496,7 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
                 raise
         if not isinstance(fusion, dict):
             raise ValueError("BOM 融合检查点内容无效")
-        fused_items = BOM_FUSION_SERVICE.deserialize_items(fusion.get("items"))
-        fused_cabinets = BOM_FUSION_SERVICE.deserialize_cabinets(fusion.get("cabinets"))
+        fused_items, fused_cabinets = BOM_FUSION_SERVICE.deserialize_bom_result(fusion)
         fused_before_postprocessing_count = len(fused_items)
         project_dir = ROOT / project
         project_input = build_project_input_context(project_dir)
@@ -489,7 +505,14 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
         knowledge_stats_path = audit_dir / "knowledge_base_stats.json"
         current_stage = "knowledge_base"
         if checkpoint.reusable("knowledge_base", [knowledge_result_path, knowledge_stats_path]):
-            fused_items = BOM_FUSION_SERVICE.deserialize_items(read_json_file(knowledge_result_path, []))
+            knowledge_payload = read_json_file(knowledge_result_path, {})
+            if isinstance(knowledge_payload, list):
+                fused_items = BOM_FUSION_SERVICE.deserialize_items(knowledge_payload)
+                reused_cabinets = []
+            else:
+                fused_items, reused_cabinets = BOM_FUSION_SERVICE.deserialize_bom_result(knowledge_payload)
+            if reused_cabinets:
+                fused_cabinets = reused_cabinets
             knowledge_stats = read_json_file(knowledge_stats_path, {})
             update_task(task_id, stage="knowledge_reused", message="已复用知识库标准化结果", progress=92)
         else:
@@ -502,7 +525,7 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
                     "projectInputContextFile": "project_input_context.txt",
                 })
                 fused_items, knowledge_stats = knowledge_base.apply(fused_items)
-                write_audit_json(audit_dir, "knowledge_base_result.json", [bom_item_to_bom_dict(item) for item in fused_items])
+                write_audit_json(audit_dir, "knowledge_base_result.json", bom_result_to_dict(fused_cabinets, fused_items))
                 write_audit_json(audit_dir, "knowledge_base_stats.json", knowledge_stats)
                 checkpoint.complete("knowledge_base", [knowledge_result_path, knowledge_stats_path])
             except Exception as exc:
@@ -517,7 +540,14 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
         research_errors_path = audit_dir / "web_research_errors.json"
         current_stage = "web_research"
         if checkpoint.reusable("web_research", [research_result_path, research_trace_path, research_errors_path]):
-            fused_items = BOM_FUSION_SERVICE.deserialize_items(read_json_file(research_result_path, []))
+            research_payload = read_json_file(research_result_path, {})
+            if isinstance(research_payload, list):
+                fused_items = BOM_FUSION_SERVICE.deserialize_items(research_payload)
+                reused_cabinets = []
+            else:
+                fused_items, reused_cabinets = BOM_FUSION_SERVICE.deserialize_bom_result(research_payload)
+            if reused_cabinets:
+                fused_cabinets = reused_cabinets
             research_trace = read_json_file(research_trace_path, {})
             research_errors = read_json_file(research_errors_path, [])
             update_task(task_id, stage="research_reused", message="已复用网络检索结果", progress=95)
@@ -538,7 +568,7 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
                     offline=SETTINGS.offline_mode,
                 )
                 fused_items, research_trace, research_errors = research.run(fused_items, project_input)
-                write_audit_json(audit_dir, "web_research_result.json", [bom_item_to_bom_dict(item) for item in fused_items])
+                write_audit_json(audit_dir, "web_research_result.json", bom_result_to_dict(fused_cabinets, fused_items))
                 write_audit_json(audit_dir, "web_research_trace.json", research_trace)
                 write_audit_json(audit_dir, "web_research_errors.json", research_errors)
                 checkpoint.complete("web_research", [research_result_path, research_trace_path, research_errors_path])
@@ -676,7 +706,7 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
             errors=research_errors + quote_errors,
         )
         report_path = SERVICE.save(report)
-        final_bom = [bom_item_to_quote_dict(item) for item in fused_items]
+        final_bom = bom_result_to_dict(fused_cabinets, fused_items, priced=True)
         final_report = report.to_dict()
         write_audit_json(audit_dir, "final_bom.json", final_bom)
         write_audit_json(audit_dir, "final_cabinets.json", [cabinet_to_bom_dict(cabinet) for cabinet in fused_cabinets])
@@ -983,14 +1013,13 @@ def project_run_state(project: str, run_id: str) -> dict:
             for name in (
                 "source_files.json",
                 "excel_source_rows.json",
-                "excel_bom_items.json",
-                "excel_cabinets.json",
+                "excel_bom.json",
                 "excel_auxiliary_rows.json",
                 "excel_auxiliary_constraints.json",
                 "text_constraints.json",
             )
         ],
-        "pdf_source": [run_dir / "pdf_bom_source.json"],
+        "pdf_source": [run_dir / "pdf_bom.json"],
         "cad_source": [run_dir / "audit-run" / "cad_bom_result.json"],
         "llm_fusion": [run_dir / "audit-run" / "constrained_bom_before_postprocessing.json"],
         "knowledge_base": [run_dir / "audit-run" / "knowledge_base_result.json"],
@@ -1005,18 +1034,20 @@ def project_run_state(project: str, run_id: str) -> dict:
     source_excel = source_analysis.get("excelBom")
     source_constraints = source_analysis.get("constraints")
     source_auxiliary = source_analysis.get("excelAuxiliaryConstraints")
-    pdf_rows = read_json_file(run_dir / "pdf_bom_source.json", [])
+    pdf_rows = read_json_file(run_dir / "pdf_bom.json", {})
     cad_result = read_json_file(run_dir / "audit-run" / "cad_bom_result.json", {})
     fusion_result = read_json_file(run_dir / "audit-run" / "constrained_bom_before_postprocessing.json", {})
+    cad_progress_items, _ = BOM_FUSION_SERVICE.deserialize_bom_result(cad_result)
+    fusion_progress_items, _ = BOM_FUSION_SERVICE.deserialize_bom_result(fusion_result)
     progress_counts = {
-        "excelBomCount": len(source_excel) if isinstance(source_excel, list) else 0,
+        "excelBomCount": len(source_analysis.get("excelBom", {}).get("items", [])) if isinstance(source_analysis.get("excelBom"), dict) else len(source_excel) if isinstance(source_excel, list) else 0,
         "constraintCount": (
             (len(source_constraints) if isinstance(source_constraints, list) else 0)
             + (len(source_auxiliary) if isinstance(source_auxiliary, list) else 0)
         ),
-        "pdfBomCount": len(pdf_rows) if isinstance(pdf_rows, list) else 0,
-        "cadBomCount": len(cad_result.get("items") or []) if isinstance(cad_result, dict) else 0,
-        "fusionBomCount": len(fusion_result.get("items") or []) if isinstance(fusion_result, dict) else 0,
+        "pdfBomCount": len(pdf_rows.get("items", [])) if isinstance(pdf_rows, dict) else len(pdf_rows) if isinstance(pdf_rows, list) else 0,
+        "cadBomCount": len(cad_progress_items),
+        "fusionBomCount": len(fusion_progress_items),
     }
     running_stage = next(
         (stage for stage in stage_names if isinstance(checkpoints.get(stage), dict) and checkpoints[stage].get("status") == "running"),
@@ -1391,7 +1422,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if path.is_dir()
                     and (
                         (path / "source_files.json").is_file()
-                        or (path / "excel_bom_items.json").is_file()
+                        or (path / "excel_bom.json").is_file()
                         or (path / "text_constraints.json").is_file()
                     )
                 ),

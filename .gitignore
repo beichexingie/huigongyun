@@ -29,6 +29,8 @@ Thumbs.db
 **/node_modules/
 **/.pnpm/
 frontend/cad-viewer/.nx/
+frontend/cad-viewer/packages/three-renderer/lib/
+frontend/cad-viewer/packages/three-renderer/dist/
 # CAD Viewer runtime bundle is intentionally distributed with the project.
 !frontend/cad-viewer/packages/cad-simple-viewer-example/dist/
 !frontend/cad-viewer/packages/cad-simple-viewer-example/dist/**
@@ -39,6 +41,13 @@ frontend/cad-viewer/.nx/
 /cad_test_*.log
 /*.out.log
 /*.err.log
+
+# Local project input folders; source drawings and generated project data stay local.
+/项目_用户上传_用户上传_20260804_213453/
+/项目A_IDC机房配电/
+/项目B_学校配电工程/
+/项目C_厂房配电资料更新/
+/项目D_中英文设备清单/
 
 项目_用户上传_用户上传_20260804_213453
 项目A_IDC机房配电
