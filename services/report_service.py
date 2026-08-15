@@ -8,14 +8,15 @@ from pathlib import Path
 
 from PIL import Image
 
+from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict, cabinet_identity_key
 from core.knowledge_base import KnowledgeBase
-from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict
 from core.settings import Settings
 from pipeline.bom_generator import validate_bom
 from pipeline.cabinet_pipeline import CabinetResult, process_cabinets
 from pipeline.cabinet_segmentation import split_cabinet_regions
 from services.llm_client import CompatibleChatClient
 from services.excel_export import export_project_bom
+from services.cabinet_view_service import build_cabinet_views, cabinet_quote_summaries
 from services.ocr_service import run_ocr
 from services.pdf_renderer import PdfRenderer
 from services.trace_store import TraceStore
@@ -57,6 +58,65 @@ class AnalysisService:
         ) if self.settings.text_api_key and self.settings.text_api_url and self.settings.text_model else None
         return multimodal, text
 
+    @staticmethod
+    def _read_trace_json(trace: TraceStore, name: str) -> dict | list | None:
+        path = trace.run_dir / name
+        if not path.is_file() or path.stat().st_size <= 0:
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return value if isinstance(value, (dict, list)) else None
+
+    @staticmethod
+    def _cached_rendered_pages(trace: TraceStore) -> list[Path] | None:
+        payload = AnalysisService._read_trace_json(trace, "01_rendered_pages.json")
+        if not isinstance(payload, dict):
+            return None
+        source_paths = payload.get("source_paths")
+        archived_paths = payload.get("archived_paths")
+        candidates = source_paths if isinstance(source_paths, list) else []
+        fallback = archived_paths if isinstance(archived_paths, list) else []
+        pages: list[Path] = []
+        for index, value in enumerate(candidates):
+            path = Path(str(value))
+            if not path.is_file() and index < len(fallback):
+                path = Path(str(fallback[index]))
+            if path.is_file():
+                pages.append(path)
+        return pages or None
+
+    @staticmethod
+    def _cached_crops(trace: TraceStore) -> list:
+        from pipeline.cabinet_segmentation import CabinetCrop
+
+        payload = AnalysisService._read_trace_json(trace, "03_cabinet_crops.json")
+        if not isinstance(payload, list):
+            return []
+        crops: list[CabinetCrop] = []
+        for row in payload:
+            if not isinstance(row, dict):
+                return []
+            image_path = Path(str(row.get("image_path") or ""))
+            box = row.get("box")
+            if not image_path.is_file() or not isinstance(box, (list, tuple)) or len(box) != 4:
+                return []
+            try:
+                crop = CabinetCrop(
+                    cabinet_id=str(row.get("cabinet_id") or ""),
+                    page_number=int(row.get("page_number") or 0),
+                    box=tuple(int(value) for value in box),
+                    image_path=image_path,
+                    strategy=str(row.get("strategy") or "cached"),
+                )
+            except (TypeError, ValueError):
+                return []
+            if not crop.cabinet_id or crop.page_number <= 0:
+                return []
+            crops.append(crop)
+        return crops
+
     def configuration_issues(self) -> list[str]:
         issues: list[str] = []
         if not self.settings.multimodal_api_key:
@@ -91,26 +151,37 @@ class AnalysisService:
                 },
                 "offline_mode": self.settings.offline_mode,
             })
-            update("rendering", "正在渲染 PDF 图纸", 15)
-            pages = self.renderer.render(pdf_path, project)
+            cached_pages = self._cached_rendered_pages(trace)
+            if cached_pages:
+                pages = cached_pages
+                update("rendering_reused", "已复用已完成的 PDF 页面渲染", 15)
+            else:
+                update("rendering", "正在渲染 PDF 图纸", 15)
+                pages = self.renderer.render(pdf_path, project)
             report.rendered_pages = [str(path) for path in pages]
-            copied_pages = [str(trace.copy_file(path, "rendered_pages")) for path in pages]
-            trace.write_json("01_rendered_pages.json", {
-                "source_paths": report.rendered_pages,
-                "archived_paths": copied_pages,
-                "page_count": len(pages),
-            })
+            rendered_snapshot = self._read_trace_json(trace, "01_rendered_pages.json")
+            if not isinstance(rendered_snapshot, dict):
+                copied_pages = [str(trace.copy_file(path, "rendered_pages")) for path in pages]
+                trace.write_json("01_rendered_pages.json", {
+                    "source_paths": report.rendered_pages,
+                    "archived_paths": copied_pages,
+                    "page_count": len(pages),
+                })
 
-            page_quality = self._assess_rendered_pages(pages)
+            cached_quality = self._read_trace_json(trace, "01_pdf_page_quality.json")
+            if isinstance(cached_quality, dict) and isinstance(cached_quality.get("pages"), list):
+                page_quality = cached_quality["pages"]
+            else:
+                page_quality = self._assess_rendered_pages(pages)
+                trace.write_json("01_pdf_page_quality.json", {
+                    "totalPageCount": len(pages),
+                    "usablePageCount": sum(1 for quality in page_quality if quality["usable"]),
+                    "pages": page_quality,
+                })
             usable_pages = [
                 page for page, quality in zip(pages, page_quality, strict=True)
                 if quality["usable"]
             ]
-            trace.write_json("01_pdf_page_quality.json", {
-                "totalPageCount": len(pages),
-                "usablePageCount": len(usable_pages),
-                "pages": page_quality,
-            })
 
             cabinet_results: list[CabinetResult] = []
             items: list[BomItem] = []
@@ -134,17 +205,26 @@ class AnalysisService:
                 if skipped_count:
                     errors.append(f"已跳过 {skipped_count} 页低质量或空白 PDF 渲染页，仅对 {len(usable_pages)} 页有效图纸执行识别。")
 
-                update("ocr", "正在提取图纸文字和参数", 30)
-                ocr_result = run_ocr(self.settings.root, usable_pages)
-                trace.write_json("02_ocr_result.json", ocr_result)
+                cached_ocr = self._read_trace_json(trace, "02_ocr_result.json")
+                if isinstance(cached_ocr, dict) and cached_ocr.get("status") not in {"failed", "error"}:
+                    ocr_result = cached_ocr
+                    update("ocr_reused", "已复用已完成的 PDF OCR 结果", 30)
+                else:
+                    update("ocr", "正在提取图纸文字和参数", 30)
+                    ocr_result = run_ocr(self.settings.root, usable_pages)
+                    trace.write_json("02_ocr_result.json", ocr_result)
 
-                update("segmenting", "正在切分柜体区域", 42)
-                crops = split_cabinet_regions(usable_pages, project, trace.run_dir / "cabinet_crops")
-                trace.write_json("03_cabinet_crops.json", [
-                    {"cabinet_id": crop.cabinet_id, "page_number": crop.page_number, "box": crop.box,
-                     "image_path": str(crop.image_path), "strategy": crop.strategy}
-                    for crop in crops
-                ])
+                crops = self._cached_crops(trace)
+                if crops:
+                    update("segmenting_reused", "已复用已完成的 PDF 柜体切分结果", 42)
+                else:
+                    update("segmenting", "正在切分柜体区域", 42)
+                    crops = split_cabinet_regions(usable_pages, project, trace.run_dir / "cabinet_crops")
+                    trace.write_json("03_cabinet_crops.json", [
+                        {"cabinet_id": crop.cabinet_id, "page_number": crop.page_number, "box": crop.box,
+                         "image_path": str(crop.image_path), "strategy": crop.strategy}
+                        for crop in crops
+                    ])
                 multimodal, text = self._clients()
                 update("recognizing", f"正在识别 {len(crops)} 个柜体区域", 55)
                 cabinet_results, items, recognition_errors = process_cabinets(
@@ -451,20 +531,43 @@ class AnalysisService:
 
     def _export_requoted_excel(self, report: dict) -> Path | None:
         """Rebuild the workbook from the saved report after a manual re-quote."""
-        rows_by_cabinet: dict[str, list[BomItem]] = {}
+        cabinet_rows = [row for row in report.get("cabinets", []) if isinstance(row, dict)]
+        cabinets_by_id = {
+            str(row.get("cabinet_id")): row
+            for row in cabinet_rows
+            if row.get("cabinet_id")
+        }
+        cabinets_by_key = {
+            cabinet_identity_key(row.get("cabinet_no"), row.get("cabinet_name"), row.get("cabinet_id")): row
+            for row in cabinet_rows
+        }
+        grouped: dict[str, dict] = {}
         for raw in report.get("bom", []):
             if not isinstance(raw, dict) or not raw.get("material_name"):
                 continue
+            cabinet_id = str(raw.get("cabinet_id") or "")
+            cabinet_meta = cabinets_by_id.get(cabinet_id) or cabinets_by_key.get(
+                cabinet_identity_key(raw.get("cabinet_no"), raw.get("cabinet_name"), cabinet_id)
+            ) or {}
+            cabinet_no = str(cabinet_meta.get("cabinet_no") or raw.get("cabinet_no") or "待确认柜号")
+            cabinet_name = cabinet_meta.get("cabinet_name") or raw.get("cabinet_name")
+            if cabinet_identity_key(cabinet_no, cabinet_name, None)[0] == "pending":
+                continue
+            group_key = str(cabinet_meta.get("cabinet_id") or cabinet_id) or "|".join(
+                cabinet_identity_key(cabinet_no, cabinet_name, raw.get("item_id"))
+            )
             item = BomItem(
                 item_id=str(raw.get("item_id") or ""),
-                cabinet_no=str(raw.get("cabinet_no") or "待识别"),
+                cabinet_no=cabinet_no,
                 material_name=str(raw["material_name"]),
-                cabinet_name=raw.get("cabinet_name"),
-                cabinet_type=raw.get("cabinet_type"),
-                cabinet_specification=raw.get("cabinet_specification"),
+                cabinet_id=cabinet_id or str(cabinet_meta.get("cabinet_id") or group_key),
+                cabinet_name=cabinet_name,
+                cabinet_type=cabinet_meta.get("cabinet_type") or raw.get("cabinet_type"),
+                cabinet_specification=cabinet_meta.get("cabinet_specification") or raw.get("cabinet_specification"),
                 specification=raw.get("specification"),
                 unit=str(raw.get("unit") or "项"),
                 quantity=raw.get("quantity"),
+                quantity_scope=str(raw.get("quantity_scope") or "per_cabinet"),
                 brand=raw.get("brand"),
                 source_type=str(raw.get("source_type") or "rule_inferred"),
                 evidence=str(raw.get("evidence") or ""),
@@ -480,11 +583,46 @@ class AnalysisService:
                 price_observed_at=raw.get("price_observed_at"),
                 procurement_scope=str(raw.get("procurement_scope") or "new_purchase"),
             )
-            rows_by_cabinet.setdefault(item.cabinet_no, []).append(item)
-        if not rows_by_cabinet:
+            group = grouped.setdefault(group_key, {"cabinet": cabinet_meta, "items": []})
+            group["items"].append(item)
+        if not grouped:
             return None
-        results = [CabinetResult(no, no, 0, "", (0, 0, 0, 0), "requote", bom=rows) for no, rows in sorted(rows_by_cabinet.items())]
-        from services.excel_export import export_project_bom
+        results = []
+        cabinets = []
+        for group_key, group in grouped.items():
+            rows = group["items"]
+            meta = group["cabinet"] if isinstance(group["cabinet"], dict) else {}
+            first = rows[0]
+            cabinet_id = str(meta.get("cabinet_id") or first.cabinet_id or group_key)
+            cabinet_no = str(meta.get("cabinet_no") or first.cabinet_no or "待确认柜号")
+            cabinet_name = meta.get("cabinet_name") or first.cabinet_name
+            cabinet_type = meta.get("cabinet_type") or first.cabinet_type
+            cabinet_specification = meta.get("cabinet_specification") or first.cabinet_specification
+            cabinet_quantity = meta.get("cabinet_quantity")
+            results.append(CabinetResult(
+                cabinet_no=cabinet_no,
+                cabinet_name=cabinet_name,
+                page_number=0,
+                crop_path="",
+                crop_box=(0, 0, 0, 0),
+                strategy="requote",
+                bom=rows,
+                cabinet_quantity=cabinet_quantity,
+                cabinet_type=cabinet_type,
+                cabinet_specification=cabinet_specification,
+                cabinet_id=cabinet_id,
+            ))
+            cabinets.append(CabinetBom(
+                cabinet_id=cabinet_id,
+                cabinet_no=cabinet_no,
+                cabinet_name=cabinet_name,
+                cabinet_type=cabinet_type,
+                cabinet_specification=cabinet_specification,
+                cabinet_quantity=cabinet_quantity,
+                needs_confirmation=bool(meta.get("needs_confirmation", True)),
+            ))
+        views = build_cabinet_views(results)
+        report.setdefault("quote", {})["cabinet_summaries"] = cabinet_quote_summaries(views)
 
         run_dir = Path(str(report.get("artifacts", {}).get("run_dir") or ""))
         allowed_roots = (
@@ -498,10 +636,15 @@ class AnalysisService:
         else:
             if not any(self._is_relative_to(resolved_run_dir, root) for root in allowed_roots):
                 run_dir = self.settings.report_dir
+        audit_dir = run_dir / "audit-run"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        (audit_dir / "cabinet_views.json").write_text(
+            json.dumps(views, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         target = run_dir / "项目BOM.xlsx"
         return export_project_bom(
             str(report.get("project") or "项目"),
-            results,
+            views,
             target,
             quote=report.get("quote"),
             project_input_context=str(report.get("artifacts", {}).get("project_input_context") or ""),

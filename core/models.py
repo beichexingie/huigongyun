@@ -4,6 +4,48 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 
+_UNKNOWN_CABINET_VALUES = {
+    "",
+    "待确认柜号",
+    "待识别",
+    "未知",
+    "unknown",
+    "null",
+    "none",
+}
+
+
+def normalize_cabinet_identity(value: Any) -> str:
+    """Normalize cabinet identifiers without treating placeholders as real numbers."""
+    text = str(value or "").strip()
+    if text.casefold() in {item.casefold() for item in _UNKNOWN_CABINET_VALUES}:
+        return ""
+    return " ".join(text.split()).casefold()
+
+
+def cabinet_identity_key(cabinet_no: Any, cabinet_name: Any, cabinet_id: Any = None) -> tuple[str, str, str]:
+    """Return the user-facing cabinet identity: number first, then name, then ID."""
+    normalized_no = normalize_cabinet_identity(cabinet_no)
+    normalized_name = normalize_cabinet_identity(cabinet_name)
+    fallback_id = normalize_cabinet_identity(cabinet_id)
+    if normalized_no:
+        return "no", normalized_no, ""
+    if normalized_name:
+        return "name", normalized_name, ""
+    return "pending", fallback_id, ""
+
+
+def cabinet_display_name(cabinet_no: Any, cabinet_name: Any) -> str:
+    """Choose a human-facing cabinet label without exposing internal placeholders."""
+    no = str(cabinet_no or "").strip()
+    name = str(cabinet_name or "").strip()
+    if normalize_cabinet_identity(no):
+        return no
+    if normalize_cabinet_identity(name):
+        return name
+    return "待确认柜号"
+
+
 @dataclass
 class Evidence:
     source: str
@@ -107,6 +149,7 @@ def bom_item_to_bom_dict(item: BomItem) -> dict[str, Any]:
         "unit": item.unit,
         "quantity": item.quantity,
         "quantity_scope": item.quantity_scope,
+        "procurement_scope": item.procurement_scope,
         "brand": item.brand,
     }
     if item.evidence:

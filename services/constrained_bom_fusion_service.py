@@ -951,6 +951,7 @@ class ConstrainedBomFusionService:
 
     def _normalize_llm_items(self, items: list[BomItem], clusters: list[dict[str, Any]], canonical: dict[str, Any]) -> list[BomItem]:
         expected_ids = {cluster["cluster_id"] for cluster in clusters}
+        clusters_by_id = {cluster["cluster_id"]: cluster for cluster in clusters}
         returned_ids = {item.item_id for item in items if item.item_id in expected_ids}
         if not returned_ids:
             return self._clusters_to_items(clusters, canonical)
@@ -963,6 +964,13 @@ class ConstrainedBomFusionService:
             item.cabinet_type = item.cabinet_type or canonical.get("cabinet_type")
             item.cabinet_specification = item.cabinet_specification or canonical.get("cabinet_specification")
             item.item_id = item.item_id or uuid.uuid4().hex[:10]
+            source_cluster = clusters_by_id.get(item.item_id)
+            if source_cluster:
+                source_scope = self._merged_procurement_scope(
+                    [record["item"] for record in source_cluster.get("records", [])]
+                )
+                if source_scope != "new_purchase":
+                    item.procurement_scope = source_scope
             result.append(item)
         missing_clusters = [cluster for cluster in clusters if cluster["cluster_id"] not in returned_ids]
         result.extend(self._clusters_to_items(missing_clusters, canonical))
@@ -993,6 +1001,7 @@ class ConstrainedBomFusionService:
             confidence=1.0 if len({self._normalize_text(value.get("material_name")) for value in values}) == 1 else 0.75,
             needs_confirmation=not self._fields_consistent(values, ("specification", "brand", "quantity")),
             selection_source="model" if len(values) > 1 else str(values[0].get("source") or "model"),
+            procurement_scope=self._merged_procurement_scope(values),
         )
 
     def _deduplicate_final_items(self, items: list[BomItem], conflicts: list[dict[str, Any]]) -> list[BomItem]:
@@ -1187,6 +1196,7 @@ class ConstrainedBomFusionService:
                 unit=str(row.get("unit") or "项"),
                 quantity=cls._optional_float(row.get("quantity")),
                 quantity_scope=str(row.get("quantity_scope") or "per_cabinet"),
+                procurement_scope=str(row.get("procurement_scope") or "new_purchase"),
                 brand=cls._optional_text(row.get("brand")),
                 evidence=str(row.get("evidence") or ""),
                 confidence=max(0.0, min(cls._optional_float(row.get("confidence")) or 0.0, 1.0)),
@@ -1194,6 +1204,27 @@ class ConstrainedBomFusionService:
                 selection_source=str(row.get("selection_source") or "model"),
             ))
         return result
+
+    @staticmethod
+    def _merged_procurement_scope(values: list[dict[str, Any]]) -> str:
+        scopes = {str(value.get("procurement_scope") or "new_purchase").strip().lower() for value in values}
+        for scope in ("removal", "reuse", "replacement", "addition"):
+            if scope in scopes:
+                return scope
+        evidence = " ".join(
+            str(value.get(field) or "")
+            for value in values
+            for field in ("evidence", "material_name", "specification")
+        )
+        if any(marker in evidence for marker in ("利旧", "保留", "不在本次范围")):
+            return "reuse"
+        if any(marker in evidence for marker in ("拆除", "取消")):
+            return "removal"
+        if any(marker in evidence for marker in ("更换", "替换", "改造")):
+            return "replacement"
+        if "新增" in evidence:
+            return "addition"
+        return "new_purchase"
 
     @staticmethod
     def _optional_text(value: Any) -> str | None:

@@ -141,7 +141,8 @@ F. 其他与低压电气成套设备有关的元器件材料
 }
 
 ====================
-七、项目输入附件（优先级最高；仅采用可定位的明确字段）
+七、项目输入附件
+（这是从完整图纸里面提取出来的文字信息，作为BOM生成的辅助信息，帮助进一步识别柜体数量，元器件规格型号等）
 ====================
 
 {project_input_context}
@@ -180,6 +181,23 @@ class CabinetResult:
     cabinet_quantity: float | None = None
     cabinet_type: str | None = None
     cabinet_specification: str | None = None
+    cabinet_id: str | None = None
+
+
+def _procurement_scope(raw: dict[str, Any]) -> str:
+    value = str(raw.get("procurement_scope") or "").strip().lower()
+    if value in {"new_purchase", "replacement", "addition", "reuse", "removal"}:
+        return value
+    evidence = " ".join(str(raw.get(field) or "") for field in ("evidence", "material_name", "specification"))
+    if any(token in evidence for token in ("利旧", "保留", "不在本次范围")):
+        return "reuse"
+    if any(token in evidence for token in ("拆除", "取消")):
+        return "removal"
+    if any(token in evidence for token in ("更换", "替换", "改造")):
+        return "replacement"
+    if "新增" in evidence:
+        return "addition"
+    return "new_purchase"
 
 
 def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
@@ -205,7 +223,7 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
             confidence=float(raw.get("confidence", 0) or 0),
             needs_confirmation=bool(raw.get("needs_confirmation", source_type == "rule_inferred")),
             selection_source=selection_source,
-            procurement_scope=str(raw.get("procurement_scope") or "new_purchase"),
+            procurement_scope=_procurement_scope(raw),
         ))
     return result
 
@@ -294,6 +312,119 @@ def _request_bom_json(
                 + prompt
             )
     raise LlmError("；".join(errors))
+
+
+def _normal_cabinet_name(value: str) -> str:
+    value = re.sub(r"[（(].*?[）)]", "", value or "")
+    value = re.sub(r"(?:东|西|南|北|一|二|三|四|五|六|七|八|九|十)[侧区]?$", "", value.strip())
+    return value.strip()
+
+
+def _is_column_head_section(result: CabinetResult) -> bool:
+    name = result.cabinet_name or ""
+    raw = result.raw_description or ""
+    return (
+        "列头柜" in name
+        and bool(re.search(r"(?:区域名称|区域)\s*[：:]?\s*[AB]路", raw, re.IGNORECASE))
+        and "物理隔断" in raw
+    )
+
+
+def _merge_shared_column_head_sections(results: list[CabinetResult]) -> list[CabinetResult]:
+    grouped: dict[tuple[int, tuple[int, int, int, int]], list[CabinetResult]] = {}
+    for result in results:
+        if _is_column_head_section(result):
+            grouped.setdefault((result.page_number, tuple(result.crop_box)), []).append(result)
+
+    merged_away: set[str] = set()
+    for group in grouped.values():
+        if len(group) != 2:
+            continue
+        first = next((item for item in group if re.search(r"[AＡ]路", item.cabinet_name or "")), group[0])
+        shared_items: list[BomItem] = []
+        for result in group:
+            retained_items: list[BomItem] = []
+            for item in result.bom or []:
+                name = item.material_name.casefold()
+                if any(token in name for token in ("柜体", "机架", "双扇门", "底座", "物理隔断")):
+                    shared_items.append(item)
+                else:
+                    retained_items.append(item)
+            result.bom = retained_items
+        if not shared_items:
+            continue
+        preferred = next((item for item in shared_items if "物理隔断" in item.material_name), None)
+        structural = [item for item in shared_items if item is not preferred]
+        keep: list[BomItem] = []
+        for candidates in (
+            [item for item in structural if any(token in item.material_name for token in ("柜体", "机架"))],
+            [preferred] if preferred else [],
+        ):
+            if not candidates:
+                continue
+            item = max(candidates, key=lambda value: len(value.evidence or ""))
+            item.cabinet_no = first.cabinet_no
+            item.evidence = (
+                f"{item.evidence}; 图纸将 A/B 路画在同一交流列头柜内，"
+                "共享柜体结构/物理隔断仅计一次。"
+            ).strip("; ")
+            keep.append(item)
+        first.bom = keep + (first.bom or [])
+        first.cabinet_name = "交流列头柜（A/B路）"
+        for result in group:
+            if result is not first:
+                merged_away.add(result.cabinet_no)
+                for item in result.bom or []:
+                    item.cabinet_no = first.cabinet_no
+                    first.bom.append(item)
+    return [result for result in results if result.cabinet_no not in merged_away]
+
+
+def _cabinet_quantity_hints(project_input_context: str) -> dict[str, float]:
+    hints: dict[str, float] = {}
+    patterns = (
+        r"([^|：:\r\n]{1,24}?(?:柜|屏|箱))\s*[×xX*]\s*(\d+(?:\.\d+)?)",
+        r"([^|：:\r\n]{1,24}?(?:柜|屏|箱))\s*(?:数量|台数)\s*[：:]?\s*(\d+(?:\.\d+)?)",
+    )
+    for line in project_input_context.splitlines():
+        for pattern in patterns:
+            match = re.search(pattern, line)
+            if not match:
+                continue
+            name = _normal_cabinet_name(match.group(1).strip(" -；;，,"))
+            try:
+                quantity = float(match.group(2))
+            except ValueError:
+                continue
+            if name and 0 < quantity <= 10_000:
+                hints[name] = quantity
+    return hints
+
+
+def _apply_project_quantity_hints(results: list[CabinetResult], project_input_context: str) -> None:
+    hints = _cabinet_quantity_hints(project_input_context)
+    for hint_name, target_total in hints.items():
+        matched = [
+            result for result in results
+            if result.cabinet_name and (
+                hint_name in _normal_cabinet_name(result.cabinet_name)
+                or _normal_cabinet_name(result.cabinet_name) in hint_name
+            )
+        ]
+        if not matched:
+            continue
+        factor = target_total / len(matched)
+        if factor == 1:
+            continue
+        for result in matched:
+            for item in result.bom or []:
+                if isinstance(item.quantity, (int, float)) and item.quantity >= 0:
+                    item.quantity = float(item.quantity) * factor
+                item.needs_confirmation = True
+                item.evidence = (
+                    f"{item.evidence}; 项目输入明确 {hint_name} 总数量为 {target_total:g}，"
+                    f"当前识别到{len(matched)}个同类柜实例，随柜材料按系数{factor:g}放大。"
+                ).strip("; ")
 
 
 def _process_one(
@@ -390,6 +521,45 @@ def _process_one(
     return [result]
 
 
+def _load_cached_cabinet_result(output_dir: Path, crop: CabinetCrop) -> CabinetResult | None:
+    source_id = f"P{crop.page_number:02d}_{crop.cabinet_id}"
+    cabinet_dir = output_dir / source_id
+    bom_path = cabinet_dir / "05_bom.json"
+    manifest_path = cabinet_dir / "00_manifest.json"
+    if not bom_path.is_file() or not manifest_path.is_file():
+        return None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        payload = json.loads(bom_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(manifest, dict) or manifest.get("error"):
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return None
+    cabinet_no = str(payload.get("cabinet_no") or manifest.get("cabinet_no") or "待确认柜号").strip()
+    cabinet_name = payload.get("cabinet_name") or manifest.get("cabinet_name")
+    item_payload = {
+        "cabinet_name": cabinet_name,
+        "cabinet_type": payload.get("cabinet_type") or manifest.get("cabinet_type"),
+        "cabinet_specification": payload.get("cabinet_specification") or manifest.get("cabinet_specification"),
+        "items": payload.get("items"),
+    }
+    return CabinetResult(
+        cabinet_no=cabinet_no,
+        cabinet_name=str(cabinet_name).strip() if cabinet_name else None,
+        page_number=int(manifest.get("page_number") or crop.page_number),
+        crop_path=str(manifest.get("crop_path") or cabinet_dir / "01_cabinet_crop.png"),
+        crop_box=tuple(manifest.get("crop_box") or crop.box),
+        strategy=str(manifest.get("strategy") or crop.strategy),
+        raw_description=str(manifest.get("raw_description") or ""),
+        bom=_items(cabinet_no, item_payload),
+        cabinet_quantity=manifest.get("cabinet_quantity") or payload.get("cabinet_quantity"),
+        cabinet_type=payload.get("cabinet_type") or manifest.get("cabinet_type"),
+        cabinet_specification=payload.get("cabinet_specification") or manifest.get("cabinet_specification"),
+    )
+
+
 def process_cabinets(
     crops: list[CabinetCrop],
     vision: CompatibleChatClient | None,
@@ -403,11 +573,18 @@ def process_cabinets(
 ) -> tuple[list[CabinetResult], list[BomItem], list[str]]:
     output_dir.mkdir(parents=True, exist_ok=True)
     results: list[CabinetResult] = []
+    pending_crops: list[CabinetCrop] = []
+    for crop in crops:
+        cached = _load_cached_cabinet_result(output_dir, crop)
+        if cached is None:
+            pending_crops.append(crop)
+        else:
+            results.append(cached)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = [pool.submit(
             _process_one, crop, vision, text, offline, output_dir,
             project_input_context, cad_global_context, knowledge_base,
-        ) for crop in crops]
+        ) for crop in pending_crops]
         for future in as_completed(futures):
             results.extend(future.result())
     results.sort(key=lambda item: item.cabinet_no)
