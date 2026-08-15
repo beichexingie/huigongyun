@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from core.knowledge_base import KnowledgeBase
-from core.models import CabinetBom, BomItem
+from core.models import CabinetBom, BomItem, cabinet_display_name, cabinet_identity_key
 from services.llm_client import CompatibleChatClient, LlmError
 
 
@@ -302,27 +302,23 @@ def build_cabinet_quote_summaries(
     for cabinet in cabinets:
         cabinet_items = [item for item in items if item.cabinet_id == cabinet.cabinet_id]
         per_cabinet_total = 0.0
-        total_price = 0.0
         has_price_gap = False
         for item in cabinet_items:
             if item.unit_price is None or not isinstance(item.quantity, (int, float)):
                 has_price_gap = True
                 continue
             per_cabinet_total += float(item.unit_price) * float(item.quantity)
-            if item.amount is not None:
-                total_price += float(item.amount)
-            else:
-                has_price_gap = True
         quantity = cabinet.cabinet_quantity
         if quantity is None:
             has_price_gap = True
             quantity = 0.0
-        if not total_price and per_cabinet_total and quantity:
-            total_price = per_cabinet_total * float(quantity)
+        total_price = per_cabinet_total * float(quantity)
         summaries.append({
             "cabinet_id": cabinet.cabinet_id,
             "cabinet_no": cabinet.cabinet_no,
             "cabinet_name": cabinet.cabinet_name,
+            "cabinet_label": cabinet_display_name(cabinet.cabinet_no, cabinet.cabinet_name),
+            "cabinet_key": cabinet_identity_key(cabinet.cabinet_no, cabinet.cabinet_name, cabinet.cabinet_id),
             "cabinet_type": cabinet.cabinet_type,
             "cabinet_specification": cabinet.cabinet_specification,
             "cabinet_quantity": cabinet.cabinet_quantity,

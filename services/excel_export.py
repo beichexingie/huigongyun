@@ -7,8 +7,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill, Side, Border
 from openpyxl.utils import get_column_letter
 
-from core.models import BomItem
+from core.models import BomItem, cabinet_display_name, cabinet_identity_key
 from pipeline.cabinet_pipeline import CabinetResult
+from services.cabinet_view_service import build_cabinet_views
 
 
 BOM_HEADERS = [
@@ -117,7 +118,7 @@ def _append_cabinet_total(sheet, total: float) -> None:
 def _add_project_summary_sheet(workbook: Workbook, project: str, results: list[CabinetResult], quote: dict | None) -> None:
     sheet = workbook.active
     sheet.title = "项目汇总"
-    headers = ["柜号", "柜体名称", "柜型", "柜体规格", "柜体数量(台)", "单台柜体报价(元)", "柜体总价(元)", "待确认"]
+    headers = ["柜体标识", "柜体名称", "柜体型号", "柜体规格", "柜体数量(台)", "单台柜体报价(元)", "柜体总价(元)", "状态"]
     sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
     sheet["A1"] = f"项目整柜报价汇总 - {project}"
     sheet["A1"].fill = TITLE_FILL
@@ -125,11 +126,29 @@ def _add_project_summary_sheet(workbook: Workbook, project: str, results: list[C
     sheet.append([])
     sheet.append(headers)
     summary_rows = quote.get("cabinet_summaries", []) if isinstance(quote, dict) else []
-    summary_by_no = {str(row.get("cabinet_no") or ""): row for row in summary_rows if isinstance(row, dict)}
+    summary_by_id = {
+        str(row.get("cabinet_id")): row
+        for row in summary_rows
+        if isinstance(row, dict) and row.get("cabinet_id")
+    }
+    summary_by_key = {
+        cabinet_identity_key(row.get("cabinet_no"), row.get("cabinet_name"), row.get("cabinet_id")): row
+        for row in summary_rows
+        if isinstance(row, dict)
+    }
     project_total = 0.0
     has_pending = False
     for result in results:
-        summary = summary_by_no.get(result.cabinet_no, {})
+        result_id = str(getattr(result, "cabinet_id", None) or "")
+        summary = summary_by_id.get(result_id) or summary_by_key.get(
+            cabinet_identity_key(result.cabinet_no, result.cabinet_name, result_id),
+            {},
+        )
+        display_name = cabinet_display_name(result.cabinet_no, result.cabinet_name)
+        cabinet_name = result.cabinet_name if result.cabinet_name and result.cabinet_name != "待确认柜号" else display_name
+        cabinet_type = result.cabinet_type or summary.get("cabinet_type")
+        cabinet_specification = result.cabinet_specification or summary.get("cabinet_specification")
+        cabinet_quantity = result.cabinet_quantity if result.cabinet_quantity is not None else summary.get("cabinet_quantity")
         unit_price = summary.get("unit_price")
         total_price = summary.get("total_price")
         pending = bool(summary.get("needs_confirmation", False))
@@ -138,14 +157,14 @@ def _add_project_summary_sheet(workbook: Workbook, project: str, results: list[C
         else:
             has_pending = True
         sheet.append([
-            result.cabinet_no,
-            result.cabinet_name,
-            result.cabinet_type,
-            result.cabinet_specification,
-            result.cabinet_quantity,
-            unit_price,
-            total_price,
-            "是" if pending else "否",
+            display_name,
+            cabinet_name,
+            cabinet_type,
+            cabinet_specification,
+            cabinet_quantity,
+            "待确认" if unit_price is None else unit_price,
+            "待确认" if total_price is None else total_price,
+            "待确认" if pending else "已完成",
         ])
     total_row = sheet.max_row + 2
     sheet.cell(total_row, 1, "项目整柜报价合计")
@@ -304,12 +323,14 @@ def _add_cabinet_summary_sheet(
         if match:
             explicit[match.group(1).strip()] = float(match.group(2))
 
-    grouped: dict[str, list[CabinetResult]] = {}
+    grouped: dict[tuple[str, str], list[CabinetResult]] = {}
     for result in results:
-        name = result.cabinet_name or result.cabinet_no
-        base = name.replace("（A/B路）", "").strip()
-        grouped.setdefault(base, []).append(result)
-    for name, group in sorted(grouped.items()):
+        grouped.setdefault(
+            cabinet_identity_key(result.cabinet_no, result.cabinet_name, getattr(result, "cabinet_id", None)),
+            [],
+        ).append(result)
+    for _, group in sorted(grouped.items(), key=lambda entry: cabinet_display_name(entry[1][0].cabinet_no, entry[1][0].cabinet_name)):
+        name = cabinet_display_name(group[0].cabinet_no, group[0].cabinet_name)
         qty = explicit.get(name)
         source = "项目输入" if qty is not None else "图纸区域计数"
         if qty is None:
@@ -335,30 +356,95 @@ def _add_cabinet_summary_sheet(
     sheet.auto_filter.ref = f"A3:F{max(sheet.max_row, 3)}"
 
 
+def _export_cabinet_views(project: str, views: list[dict], output_path: Path) -> Path:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "项目汇总"
+    headers = ["柜体标识", "柜体名称", "柜体型号", "柜体规格", "柜体数量(台)", "单台柜体报价(元)", "柜体总价(元)", "状态"]
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    sheet["A1"] = f"项目整柜报价汇总 - {project}"
+    sheet["A1"].fill = TITLE_FILL
+    sheet["A1"].font = Font(color="FFFFFF", bold=True, size=14)
+    sheet.append([])
+    sheet.append(headers)
+    project_total = 0.0
+    for view in views:
+        total_price = view.get("total_price")
+        if isinstance(total_price, (int, float)):
+            project_total += float(total_price)
+        sheet.append([
+            view.get("cabinet_label") or "待确认柜号",
+            view.get("cabinet_name") or view.get("cabinet_label") or "待确认柜号",
+            view.get("cabinet_type"),
+            view.get("cabinet_specification"),
+            view.get("cabinet_quantity"),
+            "待确认" if view.get("unit_price") is None else view.get("unit_price"),
+            "待确认" if total_price is None else total_price,
+            "待确认" if view.get("needs_confirmation") else "已完成",
+        ])
+    total_row = sheet.max_row + 2
+    sheet.cell(total_row, 1, "项目整柜报价合计")
+    sheet.cell(total_row, 7, round(project_total, 2))
+    sheet.cell(total_row, 1).font = Font(bold=True)
+    sheet.cell(total_row, 7).font = Font(bold=True)
+    for cell in sheet[3]:
+        cell.fill = HEADER_FILL
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN_BORDER
+    for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+        for index in (6, 7):
+            row[index - 1].number_format = '#,##0.00'
+    for index, width in enumerate([20, 26, 18, 32, 16, 18, 18, 12], start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:H{max(3, total_row - 2)}"
+
+    existing_sheets = set(workbook.sheetnames)
+    for view in views:
+        label = str(view.get("cabinet_label") or "待确认柜号")
+        cabinet_no = str(view.get("cabinet_no") or "待确认柜号")
+        cabinet_name = str(view.get("cabinet_name") or label)
+        cabinet_type = view.get("cabinet_type")
+        cabinet_specification = view.get("cabinet_specification")
+        bom_sheet = workbook.create_sheet(_safe_sheet_name(label, existing_sheets))
+        _style_bom_sheet(bom_sheet, f"柜体 BOM - {label}")
+        cabinet_total = 0.0
+        for item in view.get("items", []):
+            amount = item.get("amount")
+            if isinstance(amount, (int, float)):
+                cabinet_total += float(amount)
+            bom_sheet.append([
+                cabinet_no,
+                cabinet_name,
+                cabinet_type,
+                cabinet_specification,
+                item.get("material_name"),
+                _display_specification(item.get("specification"), str(item.get("material_name") or "")),
+                item.get("unit"),
+                item.get("quantity"),
+                item.get("brand"),
+                item.get("evidence"),
+                item.get("unit_price"),
+                amount,
+                item.get("price_type"),
+                item.get("price_source"),
+                item.get("price_observed_at"),
+            ])
+        _append_cabinet_total(bom_sheet, round(cabinet_total, 2))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(output_path)
+    return output_path
+
+
 def export_project_bom(
     project: str,
-    results: list[CabinetResult],
+    results: list[CabinetResult] | list[dict],
     output_path: Path,
     quote: dict | None = None,
     project_input_context: str = "",
 ) -> Path:
-    workbook = Workbook()
-    _add_project_summary_sheet(workbook, project, results, quote)
-    # Keep the export self-contained: the overview alone is not enough for
-    # procurement review.  These sheets were present on one branch but were
-    # accidentally omitted from the merged export path.
-    all_items = [item for result in results for item in (result.bom or [])]
-    _add_cabinet_summary_sheet(workbook, results, project_input_context)
-    _add_summary_sheet(workbook, all_items)
-    _add_quote_sheet(workbook, quote)
-    existing_sheets = set(workbook.sheetnames)
-    for result in results:
-        name = result.cabinet_name or result.cabinet_no
-        items = result.bom or []
-        sheet = workbook.create_sheet(_safe_sheet_name(name, existing_sheets))
-        _style_bom_sheet(sheet, f"柜体 BOM - {name}（{result.cabinet_no}）")
-        per_cabinet_total = _append_bom_rows(sheet, name, result.cabinet_no, items)
-        _append_cabinet_total(sheet, per_cabinet_total)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(output_path)
-    return output_path
+    views = results if not results or isinstance(results[0], dict) else build_cabinet_views(results)
+    return _export_cabinet_views(project, views, output_path)

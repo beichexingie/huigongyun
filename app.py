@@ -14,11 +14,12 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from core.settings import Settings
 from core.knowledge_base import KnowledgeBase
-from core.models import AnalysisReport, DrawingFact, bom_item_to_bom_dict, bom_item_to_quote_dict, bom_result_to_dict, cabinet_to_bom_dict
+from core.models import AnalysisReport, DrawingFact, bom_item_to_bom_dict, bom_item_to_quote_dict, bom_result_to_dict, cabinet_display_name, cabinet_identity_key, cabinet_to_bom_dict
 from core.project_context import build_project_input_context
 from pipeline.bom_generator import validate_bom
 from pipeline.cabinet_pipeline import CabinetResult
 from services.excel_export import export_project_bom
+from services.cabinet_view_service import build_cabinet_views, cabinet_quote_summaries
 from services.cad_region_bom_service import CadRegionBomError, CadRegionBomService
 from services.cad_region_service import CadRegionError, CadRegionService
 from services.cad_file_quality_service import CadFileQualityService
@@ -27,7 +28,7 @@ from services.constrained_bom_fusion_service import BomFusionError, ConstrainedB
 from services.dwg_converter_service import DwgConversionError, DwgConverterService
 from services.project_inventory_service import ProjectInventoryService
 from services.project_source_analysis_service import ProjectSourceAnalysisError, ProjectSourceAnalysisService
-from services.quote_service import build_cabinet_quote_summaries, build_quote
+from services.quote_service import build_quote
 from services.report_service import AnalysisService
 from services.run_checkpoint_service import RunCheckpoint
 from services.web_research import WebResearchService
@@ -60,6 +61,24 @@ def write_audit_json(audit_dir: Path, name: str, value: object) -> Path:
     return path
 
 
+def _cabinet_display_items(items: list[dict]) -> list[dict]:
+    """Return cabinet-local BOM rows with amounts based on per-cabinet quantity."""
+    result = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        row = dict(raw)
+        unit_price = row.get("unit_price")
+        quantity = row.get("quantity")
+        if isinstance(unit_price, (int, float)) and isinstance(quantity, (int, float)):
+            row["project_amount"] = row.get("amount")
+            row["cabinet_amount"] = round(float(unit_price) * float(quantity), 2)
+        else:
+            row["cabinet_amount"] = None
+        result.append(row)
+    return result
+
+
 def write_audit_text(audit_dir: Path, name: str, value: str) -> Path:
     path = audit_dir / name
     path.write_text(value, encoding="utf-8")
@@ -72,6 +91,46 @@ def read_json_file(path: Path, default: object) -> object:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return default
     return value
+
+
+def retain_identified_cabinet_bom(cabinets: list, items: list) -> tuple[list, list, list]:
+    """Keep only BOM rows that belong to a real, user-identifiable cabinet."""
+    identified_cabinets = []
+    cabinet_ids_by_identity: dict[tuple[str, str, str], str] = {}
+    for cabinet in cabinets:
+        identity = cabinet_identity_key(
+            getattr(cabinet, "cabinet_no", None),
+            getattr(cabinet, "cabinet_name", None),
+            None,
+        )
+        if identity[0] == "pending":
+            continue
+        cabinet_id = str(getattr(cabinet, "cabinet_id", "") or "")
+        if not cabinet_id:
+            continue
+        identified_cabinets.append(cabinet)
+        cabinet_ids_by_identity.setdefault(identity, cabinet_id)
+
+    identified_ids = {str(cabinet.cabinet_id) for cabinet in identified_cabinets}
+    retained_items = []
+    excluded_items = []
+    for item in items:
+        cabinet_id = str(getattr(item, "cabinet_id", "") or "")
+        if cabinet_id in identified_ids:
+            retained_items.append(item)
+            continue
+        identity = cabinet_identity_key(
+            getattr(item, "cabinet_no", None),
+            getattr(item, "cabinet_name", None),
+            None,
+        )
+        matched_cabinet_id = cabinet_ids_by_identity.get(identity)
+        if matched_cabinet_id:
+            item.cabinet_id = matched_cabinet_id
+            retained_items.append(item)
+            continue
+        excluded_items.append(item)
+    return identified_cabinets, retained_items, excluded_items
 
 
 CAD_REGION_BOM_SERVICE = CadRegionBomService(
@@ -533,6 +592,17 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
                 raise
         if not isinstance(knowledge_stats, dict):
             knowledge_stats = {}
+        fused_cabinets, fused_items, excluded_items = retain_identified_cabinet_bom(
+            fused_cabinets,
+            fused_items,
+        )
+        if excluded_items:
+            write_audit_json(
+                audit_dir,
+                "excluded_unassigned_bom_items.json",
+                [bom_item_to_bom_dict(item) for item in excluded_items],
+            )
+            knowledge_stats["excluded_unassigned_item_count"] = len(excluded_items)
         _, text_client = SERVICE._clients()
 
         research_result_path = audit_dir / "web_research_result.json"
@@ -619,27 +689,32 @@ def run_project_bom_task(task_id: str, project: str, run_id: str = "") -> None:
             quote_trace = {}
         if not isinstance(quote_errors, list):
             quote_errors = []
-        quote["cabinet_summaries"] = build_cabinet_quote_summaries(fused_cabinets, fused_items)
         items_by_cabinet_id: dict[str, list] = {}
         for item in fused_items:
             items_by_cabinet_id.setdefault(item.cabinet_id or "", []).append(item)
         cabinet_results = [
             CabinetResult(
+                cabinet_id=cabinet.cabinet_id,
                 cabinet_no=cabinet.cabinet_no,
-                cabinet_name=cabinet.cabinet_name or cabinet.cabinet_no,
+                cabinet_name=cabinet.cabinet_name,
                 page_number=0,
                 crop_path="",
                 crop_box=(0, 0, 0, 0),
                 strategy="llm_constrained_multi_source_fusion",
                 bom=items_by_cabinet_id.get(cabinet.cabinet_id, []),
                 cabinet_quantity=cabinet.cabinet_quantity,
+                cabinet_type=cabinet.cabinet_type,
+                cabinet_specification=cabinet.cabinet_specification,
             )
             for cabinet in fused_cabinets
         ]
+        cabinet_views = build_cabinet_views(cabinet_results)
+        quote["cabinet_summaries"] = cabinet_quote_summaries(cabinet_views)
         write_audit_json(audit_dir, "cabinet_results.json", [asdict(item) for item in cabinet_results])
+        write_audit_json(audit_dir, "cabinet_views.json", cabinet_views)
         excel_path = export_project_bom(
             project,
-            cabinet_results,
+            cabinet_views,
             audit_dir / "项目BOM.xlsx",
             quote=quote,
             project_input_context=project_input,
@@ -1480,7 +1555,31 @@ class Handler(SimpleHTTPRequestHandler):
             project = query.get("project", [""])[0]
             run_id = query.get("runId", [""])[0]
             run_dir = run_directory(project, run_id)
+            run_report = load_project_report(project, run_id)
+            quote_summaries = {}
+            if isinstance(run_report, dict):
+                quote = run_report.get("quote")
+                if isinstance(quote, dict):
+                    quote_summaries = {
+                        str(row.get("cabinet_id") or ""): row
+                        for row in quote.get("cabinet_summaries", [])
+                        if isinstance(row, dict) and row.get("cabinet_id")
+                    }
+                if not quote_summaries:
+                    final_quote = read_json_file(run_dir / "audit-run" / "final_quote.json", {}) if run_dir else {}
+                    if isinstance(final_quote, dict):
+                        quote_summaries = {
+                            str(row.get("cabinet_id") or ""): row
+                            for row in final_quote.get("cabinet_summaries", [])
+                            if isinstance(row, dict) and row.get("cabinet_id")
+                        }
             result_path = run_dir / "cabinets" / "cabinet_results.json" if run_dir else None
+            view_path = run_dir / "audit-run" / "cabinet_views.json" if run_dir else None
+            if view_path and view_path.is_file():
+                views = read_json_file(view_path, [])
+                if isinstance(views, list):
+                    self.send_json({"cabinets": views})
+                    return
             if not result_path or not result_path.is_file():
                 fusion_path = run_dir / "constrained_bom.json" if run_dir else None
                 fusion = read_json_file(fusion_path, {}) if fusion_path and fusion_path.is_file() else {}
@@ -1494,15 +1593,21 @@ class Handler(SimpleHTTPRequestHandler):
                     if not isinstance(row, dict):
                         continue
                     cabinet_id = str(row.get("cabinet_id") or "")
-                    items = [item for item in item_rows if isinstance(item, dict) and item.get("cabinet_id") == cabinet_id]
+                    items = _cabinet_display_items([
+                        item for item in item_rows
+                        if isinstance(item, dict) and item.get("cabinet_id") == cabinet_id
+                    ])
                     cabinets.append({
                         "cabinet_id": cabinet_id,
                         "cabinet_no": row.get("cabinet_no") or "待确认柜号",
-                        "cabinet_name": row.get("cabinet_name") or row.get("cabinet_no") or "待确认柜体",
+                        "cabinet_name": row.get("cabinet_name") or cabinet_display_name(row.get("cabinet_no"), row.get("cabinet_name")),
                         "cabinet_quantity": row.get("cabinet_quantity"),
                         "cabinet_type": row.get("cabinet_type"),
                         "cabinet_specification": row.get("cabinet_specification"),
                         "bom_count": len(items),
+                        "unit_price": quote_summaries.get(cabinet_id, {}).get("unit_price"),
+                        "total_price": quote_summaries.get(cabinet_id, {}).get("total_price"),
+                        "price_needs_confirmation": quote_summaries.get(cabinet_id, {}).get("needs_confirmation"),
                         "items": items,
                     })
                 self.send_json({"cabinets": cabinets})
@@ -1517,10 +1622,17 @@ class Handler(SimpleHTTPRequestHandler):
                 bom_name = "05_bom.json" if (cabinet_dir / "05_bom.json").is_file() else "04_bom.json"
                 image_path = cabinet_dir / "01_cabinet_crop.png"
                 cabinets.append({
+                    "cabinet_id": row.get("cabinet_id"),
                     "cabinet_no": cabinet_no,
-                    "cabinet_name": row.get("cabinet_name") or cabinet_no,
+                    "cabinet_name": row.get("cabinet_name") or cabinet_display_name(cabinet_no, row.get("cabinet_name")),
                     "cabinet_quantity": row.get("cabinet_quantity"),
+                    "cabinet_type": row.get("cabinet_type"),
+                    "cabinet_specification": row.get("cabinet_specification"),
                     "bom_count": len(row.get("bom") or []),
+                    "unit_price": quote_summaries.get(str(row.get("cabinet_id") or ""), {}).get("unit_price"),
+                    "total_price": quote_summaries.get(str(row.get("cabinet_id") or ""), {}).get("total_price"),
+                    "price_needs_confirmation": quote_summaries.get(str(row.get("cabinet_id") or ""), {}).get("needs_confirmation"),
+                    "items": _cabinet_display_items(row.get("bom")) if isinstance(row.get("bom"), list) else None,
                     "error": row.get("error"),
                     "image_url": f"/api/cabinet-file?project={quote(project)}&runId={quote(run_id)}&cabinet={quote(cabinet_no)}&name=01_cabinet_crop.png" if image_path.is_file() else "",
                     "raw_url": f"/api/cabinet-file?project={quote(project)}&runId={quote(run_id)}&cabinet={quote(cabinet_no)}&name=02_multimodal_raw_description.txt",

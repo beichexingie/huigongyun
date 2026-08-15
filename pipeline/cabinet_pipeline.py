@@ -141,7 +141,8 @@ F. 其他与低压电气成套设备有关的元器件材料
 }
 
 ====================
-七、项目输入附件（这是从完整图纸里面提取出来的文字信息，作为BOM生成的辅助信息，帮助进一步识别柜体数量，元器件规格型号等）
+七、项目输入附件
+（这是从完整图纸里面提取出来的文字信息，作为BOM生成的辅助信息，帮助进一步识别柜体数量，元器件规格型号等）
 ====================
 
 {project_input_context}
@@ -180,6 +181,23 @@ class CabinetResult:
     cabinet_quantity: float | None = None
     cabinet_type: str | None = None
     cabinet_specification: str | None = None
+    cabinet_id: str | None = None
+
+
+def _procurement_scope(raw: dict[str, Any]) -> str:
+    value = str(raw.get("procurement_scope") or "").strip().lower()
+    if value in {"new_purchase", "replacement", "addition", "reuse", "removal"}:
+        return value
+    evidence = " ".join(str(raw.get(field) or "") for field in ("evidence", "material_name", "specification"))
+    if any(token in evidence for token in ("利旧", "保留", "不在本次范围")):
+        return "reuse"
+    if any(token in evidence for token in ("拆除", "取消")):
+        return "removal"
+    if any(token in evidence for token in ("更换", "替换", "改造")):
+        return "replacement"
+    if "新增" in evidence:
+        return "addition"
+    return "new_purchase"
 
 
 def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
@@ -205,7 +223,7 @@ def _items(cabinet_no: str, payload: dict[str, Any]) -> list[BomItem]:
             confidence=float(raw.get("confidence", 0) or 0),
             needs_confirmation=bool(raw.get("needs_confirmation", source_type == "rule_inferred")),
             selection_source=selection_source,
-            procurement_scope=str(raw.get("procurement_scope") or "new_purchase"),
+            procurement_scope=_procurement_scope(raw),
         ))
     return result
 

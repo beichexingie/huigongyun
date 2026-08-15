@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict
+from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict, cabinet_identity_key
 from core.knowledge_base import KnowledgeBase
 from core.settings import Settings
 from pipeline.bom_generator import validate_bom
@@ -16,6 +16,7 @@ from pipeline.cabinet_pipeline import CabinetResult, process_cabinets
 from pipeline.cabinet_segmentation import split_cabinet_regions
 from services.llm_client import CompatibleChatClient
 from services.excel_export import export_project_bom
+from services.cabinet_view_service import build_cabinet_views, cabinet_quote_summaries
 from services.ocr_service import run_ocr
 from services.pdf_renderer import PdfRenderer
 from services.trace_store import TraceStore
@@ -530,20 +531,43 @@ class AnalysisService:
 
     def _export_requoted_excel(self, report: dict) -> Path | None:
         """Rebuild the workbook from the saved report after a manual re-quote."""
-        rows_by_cabinet: dict[str, list[BomItem]] = {}
+        cabinet_rows = [row for row in report.get("cabinets", []) if isinstance(row, dict)]
+        cabinets_by_id = {
+            str(row.get("cabinet_id")): row
+            for row in cabinet_rows
+            if row.get("cabinet_id")
+        }
+        cabinets_by_key = {
+            cabinet_identity_key(row.get("cabinet_no"), row.get("cabinet_name"), row.get("cabinet_id")): row
+            for row in cabinet_rows
+        }
+        grouped: dict[str, dict] = {}
         for raw in report.get("bom", []):
             if not isinstance(raw, dict) or not raw.get("material_name"):
                 continue
+            cabinet_id = str(raw.get("cabinet_id") or "")
+            cabinet_meta = cabinets_by_id.get(cabinet_id) or cabinets_by_key.get(
+                cabinet_identity_key(raw.get("cabinet_no"), raw.get("cabinet_name"), cabinet_id)
+            ) or {}
+            cabinet_no = str(cabinet_meta.get("cabinet_no") or raw.get("cabinet_no") or "待确认柜号")
+            cabinet_name = cabinet_meta.get("cabinet_name") or raw.get("cabinet_name")
+            if cabinet_identity_key(cabinet_no, cabinet_name, None)[0] == "pending":
+                continue
+            group_key = str(cabinet_meta.get("cabinet_id") or cabinet_id) or "|".join(
+                cabinet_identity_key(cabinet_no, cabinet_name, raw.get("item_id"))
+            )
             item = BomItem(
                 item_id=str(raw.get("item_id") or ""),
-                cabinet_no=str(raw.get("cabinet_no") or "待识别"),
+                cabinet_no=cabinet_no,
                 material_name=str(raw["material_name"]),
-                cabinet_name=raw.get("cabinet_name"),
-                cabinet_type=raw.get("cabinet_type"),
-                cabinet_specification=raw.get("cabinet_specification"),
+                cabinet_id=cabinet_id or str(cabinet_meta.get("cabinet_id") or group_key),
+                cabinet_name=cabinet_name,
+                cabinet_type=cabinet_meta.get("cabinet_type") or raw.get("cabinet_type"),
+                cabinet_specification=cabinet_meta.get("cabinet_specification") or raw.get("cabinet_specification"),
                 specification=raw.get("specification"),
                 unit=str(raw.get("unit") or "项"),
                 quantity=raw.get("quantity"),
+                quantity_scope=str(raw.get("quantity_scope") or "per_cabinet"),
                 brand=raw.get("brand"),
                 source_type=str(raw.get("source_type") or "rule_inferred"),
                 evidence=str(raw.get("evidence") or ""),
@@ -559,11 +583,46 @@ class AnalysisService:
                 price_observed_at=raw.get("price_observed_at"),
                 procurement_scope=str(raw.get("procurement_scope") or "new_purchase"),
             )
-            rows_by_cabinet.setdefault(item.cabinet_no, []).append(item)
-        if not rows_by_cabinet:
+            group = grouped.setdefault(group_key, {"cabinet": cabinet_meta, "items": []})
+            group["items"].append(item)
+        if not grouped:
             return None
-        results = [CabinetResult(no, no, 0, "", (0, 0, 0, 0), "requote", bom=rows) for no, rows in sorted(rows_by_cabinet.items())]
-        from services.excel_export import export_project_bom
+        results = []
+        cabinets = []
+        for group_key, group in grouped.items():
+            rows = group["items"]
+            meta = group["cabinet"] if isinstance(group["cabinet"], dict) else {}
+            first = rows[0]
+            cabinet_id = str(meta.get("cabinet_id") or first.cabinet_id or group_key)
+            cabinet_no = str(meta.get("cabinet_no") or first.cabinet_no or "待确认柜号")
+            cabinet_name = meta.get("cabinet_name") or first.cabinet_name
+            cabinet_type = meta.get("cabinet_type") or first.cabinet_type
+            cabinet_specification = meta.get("cabinet_specification") or first.cabinet_specification
+            cabinet_quantity = meta.get("cabinet_quantity")
+            results.append(CabinetResult(
+                cabinet_no=cabinet_no,
+                cabinet_name=cabinet_name,
+                page_number=0,
+                crop_path="",
+                crop_box=(0, 0, 0, 0),
+                strategy="requote",
+                bom=rows,
+                cabinet_quantity=cabinet_quantity,
+                cabinet_type=cabinet_type,
+                cabinet_specification=cabinet_specification,
+                cabinet_id=cabinet_id,
+            ))
+            cabinets.append(CabinetBom(
+                cabinet_id=cabinet_id,
+                cabinet_no=cabinet_no,
+                cabinet_name=cabinet_name,
+                cabinet_type=cabinet_type,
+                cabinet_specification=cabinet_specification,
+                cabinet_quantity=cabinet_quantity,
+                needs_confirmation=bool(meta.get("needs_confirmation", True)),
+            ))
+        views = build_cabinet_views(results)
+        report.setdefault("quote", {})["cabinet_summaries"] = cabinet_quote_summaries(views)
 
         run_dir = Path(str(report.get("artifacts", {}).get("run_dir") or ""))
         allowed_roots = (
@@ -577,10 +636,15 @@ class AnalysisService:
         else:
             if not any(self._is_relative_to(resolved_run_dir, root) for root in allowed_roots):
                 run_dir = self.settings.report_dir
+        audit_dir = run_dir / "audit-run"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        (audit_dir / "cabinet_views.json").write_text(
+            json.dumps(views, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         target = run_dir / "项目BOM.xlsx"
         return export_project_bom(
             str(report.get("project") or "项目"),
-            results,
+            views,
             target,
             quote=report.get("quote"),
             project_input_context=str(report.get("artifacts", {}).get("project_input_context") or ""),
