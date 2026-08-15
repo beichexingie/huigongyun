@@ -371,3 +371,12 @@ python app.py
 ```
 
 至少验证首页、资料识别、CAD Viewer 的 `assets/` 和 `workers/`、Excel BOM、`run_xxx` 创建以及 BOM Excel 下载。
+
+
+
+## 第三方使用说明
+
+- Github开源库：本项目在处理CAD文件时使用了https://github.com/mlightcad/cad-viewer 为基础进行改写。CAD-Viewer 是全球首个完全运行在浏览器端、无需依赖任何后端服务的 Web 版 DXF/DWG 查看与编辑器。本项目在开源项目可渲染CAD的基础上进行业务改造，增加区域识别，区域信息提取，区域图片生成的业务功能。在此特别感谢CAD-Viewer无私的开源工作！ 
+- Python开源库：openpyxl 负责 Excel 报表生成与格式写入 ；PyMuPDF、Pillow 负责 PDF 渲染、图像缩放与预处理； ezdxf 负责 DXF 图元解析与区域分析。
+- 开源软件：ODA File Converter 将DWG转换为 DXF。
+-  第三方联网检索 API：Serper，用于为大模型提供实时互联网搜索能力。业务链路：当知识库缺失元件品牌、型号、价格等关键信息时，文本模型生成检索指令，调用 Serper 执行网页查询；再由大模型校验搜索结果。
