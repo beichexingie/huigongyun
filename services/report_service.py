@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from core.knowledge_base import KnowledgeBase
 from core.models import AnalysisReport, CabinetBom, BomItem, DrawingFact, bom_item_to_bom_dict
 from core.settings import Settings
 from pipeline.bom_generator import validate_bom
