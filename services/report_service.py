@@ -441,6 +441,17 @@ class AnalysisService:
             return report
         overrides = payload.get("price_overrides") or []
         by_id = {str(item.get("item_id")): item for item in report.get("bom", []) if item.get("item_id")}
+        lines = quote_lines = (report.get("quote") or {}).get("lines") or []
+        line_by_id = {
+            str(line.get("item_id")): line
+            for line in lines
+            if isinstance(line, dict) and line.get("item_id")
+        }
+        cabinet_quantities = {
+            str(cabinet.get("cabinet_id")): cabinet.get("cabinet_quantity")
+            for cabinet in report.get("cabinets", [])
+            if isinstance(cabinet, dict) and cabinet.get("cabinet_id")
+        }
         changed = 0
         for override in overrides:
             if not isinstance(override, dict):
@@ -451,15 +462,25 @@ class AnalysisService:
                 continue
             item["unit_price"] = float(price)
             quantity = item.get("quantity")
-            item["amount"] = float(price) * quantity if isinstance(quantity, (int, float)) else None
+            line = line_by_id.get(str(item.get("item_id") or ""), {})
+            cabinet_quantity = line.get("cabinet_quantity")
+            if not isinstance(cabinet_quantity, (int, float)):
+                cabinet_quantity = cabinet_quantities.get(str(item.get("cabinet_id") or ""))
+            if item.get("quantity_scope") == "project_total":
+                effective_quantity = quantity
+            elif isinstance(quantity, (int, float)):
+                effective_quantity = float(quantity) * (
+                    float(cabinet_quantity) if isinstance(cabinet_quantity, (int, float)) else 1.0
+                )
+            else:
+                effective_quantity = None
+            item["amount"] = float(price) * effective_quantity if isinstance(effective_quantity, (int, float)) else None
             item["price_type"] = "manual_override"
             item["price_source"] = "human_confirmation"
             item["price_confidence"] = 1.0
             item["price_observed_at"] = datetime.now().date().isoformat()
             changed += 1
         quote = report.setdefault("quote", {})
-        lines = quote.get("lines") or []
-        line_by_id = {str(line.get("item_id")): line for line in lines if line.get("item_id")}
         for item_id, item in by_id.items():
             line = line_by_id.get(item_id)
             if line:

@@ -282,8 +282,23 @@ def _add_quote_sheet(workbook: Workbook, quote: dict | None) -> None:
     sheet.cell(total_row + 2, 8, quote.get("pending_line_count"))
     sheet.cell(total_row + 3, 1, "估算价格行数")
     sheet.cell(total_row + 3, 8, quote.get("estimated_line_count"))
-    sheet.cell(total_row + 5, 1, quote.get("notice"))
-    sheet.merge_cells(start_row=total_row + 5, start_column=1, end_row=total_row + 5, end_column=len(headers))
+    extras = quote.get("extra_costs") if isinstance(quote.get("extra_costs"), dict) else {}
+    extra_rows = [
+        ("人工费", extras.get("labor", 0)),
+        ("运费", extras.get("freight", 0)),
+        ("包装费", extras.get("packaging", 0)),
+        ("调试费", extras.get("commissioning", 0)),
+        ("附加费用合计", quote.get("extra_cost_total", sum(float(extras.get(k, 0) or 0) for k in ("labor", "freight", "packaging", "commissioning")))),
+    ]
+    for offset, (label, value) in enumerate(extra_rows, start=4):
+        sheet.cell(total_row + offset, 1, label)
+        sheet.cell(total_row + offset, 8, value)
+    sheet.cell(total_row + 9, 1, "折扣系数")
+    sheet.cell(total_row + 9, 8, quote.get("discount_factor", 1.0))
+    sheet.cell(total_row + 10, 1, "最终报价（含附加费用）")
+    sheet.cell(total_row + 10, 8, quote.get("total"))
+    sheet.cell(total_row + 12, 1, quote.get("notice"))
+    sheet.merge_cells(start_row=total_row + 12, start_column=1, end_row=total_row + 12, end_column=len(headers))
     for row in sheet.iter_rows(min_row=4, max_row=sheet.max_row):
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)

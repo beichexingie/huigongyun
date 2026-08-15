@@ -47,6 +47,27 @@ def _effective_quantity(item: BomItem, cabinet_quantities: dict[str, float]) -> 
     return float(item.quantity) * cabinet_quantity
 
 
+def _extra_cost_values(defaults: dict[str, Any] | None) -> dict[str, float]:
+    """Normalize quote-default extra-cost records to editable numeric values.
+
+    The knowledge file stores metadata such as ``enabled_by_default`` and
+    ``amount``.  The report/UI must receive only numbers, otherwise the
+    browser renders the metadata object as ``[object Object]``.
+    """
+    source = defaults if isinstance(defaults, dict) else {}
+    result: dict[str, float] = {}
+    for name in ("labor", "freight", "packaging", "commissioning"):
+        raw = source.get(name, 0)
+        if isinstance(raw, dict):
+            raw = raw.get("amount", 0)
+        try:
+            value = float(raw or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        result[name] = max(value, 0.0)
+    return result
+
+
 # This is deliberately a small, transparent last-resort table rather than an
 # attempt to masquerade as a supplier price database.  It means a student
 # project can still export a complete *budget* quote when Serper, the local
@@ -276,7 +297,8 @@ def build_quote(
             "needs_confirmation": item.needs_confirmation,
         })
     defaults = knowledge_base.quote_defaults
-    extras = defaults.get("extra_costs", {}) if isinstance(defaults, dict) else {}
+    extra_defaults = defaults.get("extra_costs", {}) if isinstance(defaults, dict) else {}
+    extras = _extra_cost_values(extra_defaults)
     return {
         "currency": "CNY",
         "price_mode": "budget_estimate",
