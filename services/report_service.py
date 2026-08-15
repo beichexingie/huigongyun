@@ -57,6 +57,65 @@ class AnalysisService:
         ) if self.settings.text_api_key and self.settings.text_api_url and self.settings.text_model else None
         return multimodal, text
 
+    @staticmethod
+    def _read_trace_json(trace: TraceStore, name: str) -> dict | list | None:
+        path = trace.run_dir / name
+        if not path.is_file() or path.stat().st_size <= 0:
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return value if isinstance(value, (dict, list)) else None
+
+    @staticmethod
+    def _cached_rendered_pages(trace: TraceStore) -> list[Path] | None:
+        payload = AnalysisService._read_trace_json(trace, "01_rendered_pages.json")
+        if not isinstance(payload, dict):
+            return None
+        source_paths = payload.get("source_paths")
+        archived_paths = payload.get("archived_paths")
+        candidates = source_paths if isinstance(source_paths, list) else []
+        fallback = archived_paths if isinstance(archived_paths, list) else []
+        pages: list[Path] = []
+        for index, value in enumerate(candidates):
+            path = Path(str(value))
+            if not path.is_file() and index < len(fallback):
+                path = Path(str(fallback[index]))
+            if path.is_file():
+                pages.append(path)
+        return pages or None
+
+    @staticmethod
+    def _cached_crops(trace: TraceStore) -> list:
+        from pipeline.cabinet_segmentation import CabinetCrop
+
+        payload = AnalysisService._read_trace_json(trace, "03_cabinet_crops.json")
+        if not isinstance(payload, list):
+            return []
+        crops: list[CabinetCrop] = []
+        for row in payload:
+            if not isinstance(row, dict):
+                return []
+            image_path = Path(str(row.get("image_path") or ""))
+            box = row.get("box")
+            if not image_path.is_file() or not isinstance(box, (list, tuple)) or len(box) != 4:
+                return []
+            try:
+                crop = CabinetCrop(
+                    cabinet_id=str(row.get("cabinet_id") or ""),
+                    page_number=int(row.get("page_number") or 0),
+                    box=tuple(int(value) for value in box),
+                    image_path=image_path,
+                    strategy=str(row.get("strategy") or "cached"),
+                )
+            except (TypeError, ValueError):
+                return []
+            if not crop.cabinet_id or crop.page_number <= 0:
+                return []
+            crops.append(crop)
+        return crops
+
     def configuration_issues(self) -> list[str]:
         issues: list[str] = []
         if not self.settings.multimodal_api_key:
@@ -91,26 +150,37 @@ class AnalysisService:
                 },
                 "offline_mode": self.settings.offline_mode,
             })
-            update("rendering", "正在渲染 PDF 图纸", 15)
-            pages = self.renderer.render(pdf_path, project)
+            cached_pages = self._cached_rendered_pages(trace)
+            if cached_pages:
+                pages = cached_pages
+                update("rendering_reused", "已复用已完成的 PDF 页面渲染", 15)
+            else:
+                update("rendering", "正在渲染 PDF 图纸", 15)
+                pages = self.renderer.render(pdf_path, project)
             report.rendered_pages = [str(path) for path in pages]
-            copied_pages = [str(trace.copy_file(path, "rendered_pages")) for path in pages]
-            trace.write_json("01_rendered_pages.json", {
-                "source_paths": report.rendered_pages,
-                "archived_paths": copied_pages,
-                "page_count": len(pages),
-            })
+            rendered_snapshot = self._read_trace_json(trace, "01_rendered_pages.json")
+            if not isinstance(rendered_snapshot, dict):
+                copied_pages = [str(trace.copy_file(path, "rendered_pages")) for path in pages]
+                trace.write_json("01_rendered_pages.json", {
+                    "source_paths": report.rendered_pages,
+                    "archived_paths": copied_pages,
+                    "page_count": len(pages),
+                })
 
-            page_quality = self._assess_rendered_pages(pages)
+            cached_quality = self._read_trace_json(trace, "01_pdf_page_quality.json")
+            if isinstance(cached_quality, dict) and isinstance(cached_quality.get("pages"), list):
+                page_quality = cached_quality["pages"]
+            else:
+                page_quality = self._assess_rendered_pages(pages)
+                trace.write_json("01_pdf_page_quality.json", {
+                    "totalPageCount": len(pages),
+                    "usablePageCount": sum(1 for quality in page_quality if quality["usable"]),
+                    "pages": page_quality,
+                })
             usable_pages = [
                 page for page, quality in zip(pages, page_quality, strict=True)
                 if quality["usable"]
             ]
-            trace.write_json("01_pdf_page_quality.json", {
-                "totalPageCount": len(pages),
-                "usablePageCount": len(usable_pages),
-                "pages": page_quality,
-            })
 
             cabinet_results: list[CabinetResult] = []
             items: list[BomItem] = []
@@ -134,17 +204,26 @@ class AnalysisService:
                 if skipped_count:
                     errors.append(f"已跳过 {skipped_count} 页低质量或空白 PDF 渲染页，仅对 {len(usable_pages)} 页有效图纸执行识别。")
 
-                update("ocr", "正在提取图纸文字和参数", 30)
-                ocr_result = run_ocr(self.settings.root, usable_pages)
-                trace.write_json("02_ocr_result.json", ocr_result)
+                cached_ocr = self._read_trace_json(trace, "02_ocr_result.json")
+                if isinstance(cached_ocr, dict) and cached_ocr.get("status") not in {"failed", "error"}:
+                    ocr_result = cached_ocr
+                    update("ocr_reused", "已复用已完成的 PDF OCR 结果", 30)
+                else:
+                    update("ocr", "正在提取图纸文字和参数", 30)
+                    ocr_result = run_ocr(self.settings.root, usable_pages)
+                    trace.write_json("02_ocr_result.json", ocr_result)
 
-                update("segmenting", "正在切分柜体区域", 42)
-                crops = split_cabinet_regions(usable_pages, project, trace.run_dir / "cabinet_crops")
-                trace.write_json("03_cabinet_crops.json", [
-                    {"cabinet_id": crop.cabinet_id, "page_number": crop.page_number, "box": crop.box,
-                     "image_path": str(crop.image_path), "strategy": crop.strategy}
-                    for crop in crops
-                ])
+                crops = self._cached_crops(trace)
+                if crops:
+                    update("segmenting_reused", "已复用已完成的 PDF 柜体切分结果", 42)
+                else:
+                    update("segmenting", "正在切分柜体区域", 42)
+                    crops = split_cabinet_regions(usable_pages, project, trace.run_dir / "cabinet_crops")
+                    trace.write_json("03_cabinet_crops.json", [
+                        {"cabinet_id": crop.cabinet_id, "page_number": crop.page_number, "box": crop.box,
+                         "image_path": str(crop.image_path), "strategy": crop.strategy}
+                        for crop in crops
+                    ])
                 multimodal, text = self._clients()
                 update("recognizing", f"正在识别 {len(crops)} 个柜体区域", 55)
                 cabinet_results, items, recognition_errors = process_cabinets(
