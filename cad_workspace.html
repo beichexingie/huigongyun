@@ -29,16 +29,15 @@
       <h1>CAD 图纸工作区</h1>
       <div class="muted" id="projectText">正在读取项目...</div>
       <div class="card"><strong id="drawingText">正在读取图纸...</strong><div class="status">✓ CAD Viewer 已准备</div></div>
-      <h2>当前阶段</h2>
+      <h2>操作指南</h2>
       <div class="region-list">
-        <div class="region-item">DWG / DXF 已准备</div>
-        <div class="region-item">人工框选 / 自动识别</div>
-        <div class="region-item">生成 PNG 与 Region Summary</div>
-        <div class="region-item">暂不进入 BOM / 报价</div>
+        <div class="region-item"><strong>1. 打开图纸</strong><br><span class="muted">在右侧 Viewer 中查看 DWG / DXF。</span></div>
+        <div class="region-item"><strong>2. 自动识别</strong><br><span class="muted">可以选择自动识别，系统将自动识别图纸中的柜体区域。</span></div>
+        <div class="region-item"><strong>3. 人工多框识别</strong><br><span class="muted">当自动识别不准确时，可以手动绘制多个框选区域，每个区域对应一个柜体。</span></div>
+        <div class="region-item"><strong>4. 保存并继续</strong><br><span class="muted">保存后生成区域图片和文字摘要，返回资料工作台继续后续流程。</span></div>
       </div>
-      <h2>操作说明</h2>
-      <div class="muted">右侧保留原 CAD Viewer 的布局、背景、选择、手工多框、自动识别和导出功能。完成区域处理后，可返回资料工作台。</div>
-    </aside>
+      <h2>操作提示</h2>
+      <div class="muted">人工框选适合明确指定柜体范围；自动识别适合快速处理整张图纸。即使没有成功框选，也可以使用自动处理继续其他资料的分析。</div>    </aside>
     <main class="viewer"><iframe id="cadFrame" title="CAD Viewer"></iframe></main>
   </div>
   <script>

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from core.models import CabinetBom, BomItem, bom_item_to_bom_dict, cabinet_to_bom_dict
+from core.models import CabinetBom, BomItem, bom_item_to_bom_dict, bom_result_to_dict, cabinet_bom_to_bom_dict, cabinet_to_bom_dict
 from pipeline.bom_generator import validate_bom
 from services.llm_client import CompatibleChatClient, LlmError
 
@@ -29,7 +29,7 @@ CONSTRAINT_BATCH_ITEM_LIMIT = 80
 
 
 CABINET_PROMPT = """
-你负责判断不同来源的记录是否属于同一个电柜。Excel、CAD、PDF 都是独立 BOM 来源，不能因为来源不同就认为它们不同，也不能只因为名称相似就强行合并。
+你是一个低压电气成套设备报价工作人员，你现在要完成电柜物料清单的融合工作。你负责判断不同来源的记录是否属于同一个电柜。Excel、CAD、PDF 都是独立 BOM 来源，不能因为来源不同就认为它们不同，也不能只因为名称相似就强行合并。
 
 请综合判断：柜号、柜体名称、柜型、柜体规格、柜内物料集合、型号规格、图纸上下文。柜号与柜名是不同字段，例如“1D1”和“出线柜”可能属于同一个柜体，也可能不是。没有足够证据时返回 false，并说明需要确认。
 
@@ -42,7 +42,7 @@ CABINET_PROMPT = """
 
 
 ITEM_PROMPT = """
-你负责融合同一个电柜中的 BOM 物料候选。Excel、CAD、PDF 的每一条记录都是证据来源。
+你是一个低压电气成套设备报价工作人员，你现在要完成电柜物料清单的融合工作。你负责融合同一个电柜中的 BOM 物料候选。Excel、CAD、PDF 的每一条记录都是证据来源。
 
 要求：
 1. 只有确认描述同一物料时才合并；不同型号、不同功能或不同回路的物料必须保留为不同项。
@@ -63,7 +63,7 @@ ITEM_PROMPT = """
 
 
 CONSTRAINT_APPLICATION_PROMPT = """
-你负责将项目约束应用到已经完成跨来源融合的柜体 BOM。输入中的 BOM 已经完成
+你是一个低压电气成套设备报价工作人员，你现在要完成电柜物料清单的融合工作。你负责将项目约束应用到已经完成跨来源融合的柜体 BOM。输入中的 BOM 已经完成
 Excel、CAD、PDF 之间的柜体匹配和物料融合；不要重新判断跨来源是否为同一柜体。
 
 处理规则：
@@ -124,8 +124,6 @@ class ConstrainedBomFusionService:
             "cad": cad_cabinets or [],
         }
         candidates = self._tag_sources(source_items)
-        if not candidates:
-            raise BomFusionError("Excel、PDF 和 CAD 均未生成可融合的 BOM")
         if audit_dir is not None:
             audit_dir.mkdir(parents=True, exist_ok=True)
             self._write_json(audit_dir / "bom_fusion_input.json", {
@@ -142,21 +140,36 @@ class ConstrainedBomFusionService:
             })
 
         available_sources = [name for name, items in source_items.items() if items]
-        self._update(progress, "cabinet_matching", "正在标准化并匹配不同来源的柜体", 5)
-        profiles = self._cabinet_profiles(candidates)
-        if len(available_sources) == 1:
-            cabinet_groups = self._single_source_groups(profiles)
+        if not candidates:
+            cabinet_groups: list[dict[str, Any]] = []
             cabinet_resolution = {
-                "strategy": "single_source_no_cross_source_matching",
-                "profiles": [self._profile_summary(profile) for profile in profiles],
-                "groups": cabinet_groups,
+                "strategy": "no_bom_sources",
+                "profiles": [],
+                "groups": [],
                 "conflicts": [],
                 "decisions": [],
                 "autoMatchedCount": 0,
                 "reviewCount": 0,
             }
         else:
-            cabinet_groups, cabinet_resolution = self._resolve_cabinets(profiles)
+            cabinet_groups = []
+            cabinet_resolution = {}
+        self._update(progress, "cabinet_matching", "正在标准化并匹配不同来源的柜体", 5)
+        if candidates:
+            profiles = self._cabinet_profiles(candidates)
+            if len(available_sources) == 1:
+                cabinet_groups = self._single_source_groups(profiles)
+                cabinet_resolution = {
+                    "strategy": "single_source_no_cross_source_matching",
+                    "profiles": [self._profile_summary(profile) for profile in profiles],
+                    "groups": cabinet_groups,
+                    "conflicts": [],
+                    "decisions": [],
+                    "autoMatchedCount": 0,
+                    "reviewCount": 0,
+                }
+            else:
+                cabinet_groups, cabinet_resolution = self._resolve_cabinets(profiles)
         if audit_dir is not None:
             self._write_json(audit_dir / "cabinet_resolution.json", cabinet_resolution)
 
@@ -239,8 +252,7 @@ class ConstrainedBomFusionService:
                 "missingSources": [name for name, items in source_items.items() if not items],
             },
             "bomCount": len(merged_items),
-            "cabinets": [cabinet_to_bom_dict(cabinet) for cabinet in cabinets],
-            "items": [bom_item_to_bom_dict(item) for item in merged_items],
+            **bom_result_to_dict(cabinets, merged_items),
             "conflicts": conflicts,
             "decisions": decisions,
             "issues": issues,
@@ -295,6 +307,33 @@ class ConstrainedBomFusionService:
         return cls._items(rows)
 
     @classmethod
+    def deserialize_bom_result(cls, result: Any) -> tuple[list[BomItem], list[CabinetBom]]:
+        """Read canonical nested BOM results and fall back to legacy flat results."""
+        if not isinstance(result, dict):
+            return [], []
+        cabinet_rows = result.get("cabinets")
+        has_nested_items = isinstance(cabinet_rows, list) and any(
+            isinstance(row, dict) and isinstance(row.get("items", row.get("bom")), list)
+            for row in cabinet_rows
+        )
+        items, cabinets = cls.deserialize_source_cabinets(cabinet_rows)
+        if has_nested_items:
+            return items, cabinets
+        cabinets = cls.deserialize_cabinets(result.get("cabinets"))
+        items = cls.deserialize_items(result.get("items"))
+        return items, cabinets
+
+    @staticmethod
+    def _nested_cabinets(cabinets: list[CabinetBom], items: list[BomItem], *, priced: bool = False) -> list[dict[str, Any]]:
+        items_by_cabinet = defaultdict(list)
+        for item in items:
+            items_by_cabinet[item.cabinet_id or ""].append(item)
+        return [
+            cabinet_bom_to_bom_dict(cabinet, items_by_cabinet.get(cabinet.cabinet_id, []), priced=priced)
+            for cabinet in cabinets
+        ]
+
+    @classmethod
     def deserialize_cabinets(cls, rows: Any) -> list[CabinetBom]:
         result: list[CabinetBom] = []
         if not isinstance(rows, list):
@@ -309,11 +348,42 @@ class ConstrainedBomFusionService:
                 cabinet_type=cls._optional_text(row.get("cabinet_type")),
                 cabinet_specification=cls._optional_text(row.get("cabinet_specification")),
                 cabinet_quantity=cls._optional_float(row.get("cabinet_quantity")),
+                quantity_source=cls._optional_text(row.get("quantity_source")),
+                quantity_scope=str(row.get("quantity_scope") or "project_total"),
+                quantity_evidence=row.get("quantity_evidence") if isinstance(row.get("quantity_evidence"), list) else [],
+                quantity_conflict=bool(row.get("quantity_conflict", False)),
                 unit=str(row.get("unit") or "台"),
                 evidence=str(row.get("evidence") or ""),
                 needs_confirmation=bool(row.get("needs_confirmation", True)),
             ))
         return result
+
+    @classmethod
+    def deserialize_source_cabinets(cls, rows: Any) -> tuple[list[BomItem], list[CabinetBom]]:
+        """Read the canonical nested source BOM and restore item ownership."""
+        if not isinstance(rows, list):
+            return [], []
+        cabinets: list[CabinetBom] = []
+        items: list[BomItem] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            cabinet_rows = cls.deserialize_cabinets([row])
+            if not cabinet_rows:
+                continue
+            cabinet = cabinet_rows[0]
+            cabinets.append(cabinet)
+            source_items = row.get("items")
+            if not isinstance(source_items, list):
+                source_items = row.get("bom")
+            for item in cls._items(source_items):
+                item.cabinet_id = cabinet.cabinet_id
+                item.cabinet_no = cabinet.cabinet_no
+                item.cabinet_name = cabinet.cabinet_name
+                item.cabinet_type = cabinet.cabinet_type
+                item.cabinet_specification = cabinet.cabinet_specification
+                items.append(item)
+        return items, cabinets
 
     @classmethod
     def split_cabinet_records(cls, items: list[BomItem]) -> tuple[list[BomItem], list[CabinetBom]]:
@@ -407,15 +477,38 @@ class ConstrainedBomFusionService:
                     cabinet_name = self._normalize_text(cabinet.cabinet_name)
                     if (member_no and cabinet_no == member_no) or (member_name and cabinet_name == member_name):
                         matched.append(cabinet)
-            quantities = [cabinet.cabinet_quantity for cabinet in matched if cabinet.cabinet_quantity is not None]
-            normalized_quantities = {float(value) for value in quantities}
-            quantity = quantities[0] if quantities else 1.0
-            needs_confirmation = not bool(quantities) or len(normalized_quantities) > 1
+            source_priority = {"cad": 0, "pdf": 1, "excel": 2}
+            quantity_records = [
+                {
+                    "source": member["source"],
+                    "quantity": cabinet.cabinet_quantity,
+                    "scope": "per_cabinet" if member["source"] == "excel" else "project_total",
+                    "evidence": cabinet.evidence,
+                }
+                for member in group["members"]
+                for cabinet in source_cabinets.get(member["source"], [])
+                if ((self._normalize_identifier(member.get("cabinet_no")) and self._normalize_identifier(cabinet.cabinet_no) == self._normalize_identifier(member.get("cabinet_no")))
+                    or (self._normalize_text(member.get("cabinet_name")) and self._normalize_text(cabinet.cabinet_name) == self._normalize_text(member.get("cabinet_name"))))
+                and cabinet.cabinet_quantity is not None
+            ]
+            quantity_records.sort(key=lambda record: source_priority.get(record["source"], 99))
+            selected = quantity_records[0] if quantity_records else {
+                "source": None,
+                "quantity": 1.0,
+                "scope": "project_total",
+                "evidence": "",
+            }
+            normalized_quantities = {float(record["quantity"]) for record in quantity_records}
+            quantity = selected["quantity"]
+            quantity_conflict = len(normalized_quantities) > 1
+            needs_confirmation = not quantity_records or quantity_conflict or selected["source"] == "excel"
             evidence = "; ".join(dict.fromkeys(
                 cabinet.evidence for cabinet in matched if cabinet.evidence
             ))
-            if len(normalized_quantities) > 1:
-                evidence = f"柜体数量来源冲突：{sorted(normalized_quantities)}；{evidence}".strip("；")
+            if quantity_conflict:
+                evidence = f"柜体数量来源冲突，按 CAD > PDF > Excel 选择 {selected['source']}={quantity}；{evidence}".strip("；")
+            elif selected["source"] == "excel":
+                evidence = f"Excel 仅提供单柜 BOM，项目总数量暂按 1 台待确认；{evidence}".strip("；")
             summaries.append(CabinetBom(
                 cabinet_id=group["group_id"],
                 cabinet_no=str(canonical.get("cabinet_no") or "待确认柜号"),
@@ -423,6 +516,10 @@ class ConstrainedBomFusionService:
                 cabinet_type=canonical.get("cabinet_type"),
                 cabinet_specification=canonical.get("cabinet_specification"),
                 cabinet_quantity=quantity,
+                quantity_source=selected["source"],
+                quantity_scope=selected["scope"],
+                quantity_evidence=quantity_records,
+                quantity_conflict=quantity_conflict,
                 unit="台",
                 evidence=evidence or "未找到明确柜体数量，暂按 1 台并标记待确认",
                 needs_confirmation=needs_confirmation,
